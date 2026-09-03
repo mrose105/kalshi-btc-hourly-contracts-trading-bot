@@ -533,6 +533,54 @@ MISPRICE_NO exit thresholds
 Backtest (Jul 22): no_stop at -30% was the dominant drag (-$90k on 188 stops vs +$60k wins).
 Tightened to -20% to cut reversals sooner — BTC spiking into the range rarely recovers.
 
+## NO_STOP_CONFIRM_SECS
+
+**Added 2026-09-03 at 90s.** The NO stop arms on the tick
+that trips it and fires 90 seconds later, instead of
+selling immediately.
+
+exit_counterfactual.py followed all 34 live misprice_failed
+exits forward through the recorded ladder — same contract,
+same entry, same size, only the exit moved:
+
+    realized at the stop     -0.3572 / contract
+    same position at +1m     -0.1626
+    same position at +2m     -0.1524
+    same position at +5m     -0.1626
+    same position at +20m    -0.1624
+    held to settlement       -0.3535
+
+Holding two minutes past the stop was worth +0.2049 a
+contract, 95% CI [+0.1714, +0.2355], day-clustered.
+34 of 34 trades improved — universal, not a few large
+recoveries.
+
+WHAT THIS IS NOT. Settlement (-0.3535) is as bad as the
+stop, so these trades genuinely fail and the exit decision
+is correct. Only the PRICE is wrong. A threshold stop fires
+at the moment of maximum adverse excursion by construction,
+so on a book that mean-reverts almost any later price is
+better. Observed 2026-09-03 on B77650: -36.1% -> -8.4% ->
+-41.0% in 145 seconds, sold at the bottom of the swing.
+
+WHY IT FIRES UNCONDITIONALLY at the deadline rather than
+re-checking. Cancelling on recovery re-exposes the position
+to the same spike a minute later, which is the exact path
+B77650 took. The +2m figure above already averages the
+trades that recovered with those that did not.
+
+SCOPE IS DELIBERATELY NARROW — the NO stop only. The same
+measurement on stop_35% (YES side) reads +0.0518 at
+settlement but only 2 of 17 trades improved: a mean carried
+by two outliers over a negative median. A delay there would
+lose money.
+
+The catastrophe floor (MIN_HOLD_CATASTROPHE) is checked
+BEFORE arming and is never delayed, so the confirmation
+window can never sit on a collapsing position. Set to 0 to
+restore the immediate stop; test_stop_confirm.py pins both
+paths.
+
 ## NO_STOP
 
 **0.40 as of 2026-08-28.** Reverted from 0.30; both halves of `3fb56d5` went

@@ -42,6 +42,10 @@ class PositionManager:
         self.dist      = dist
         self.feed      = feed
         self.ladder    = ladder     # optional: bulk quote source, see get_price
+        # ticker -> epoch seconds when the NO stop first tripped. See the
+        # arm/fire block in manage() for why the stop is delayed rather than
+        # immediate.
+        self._stop_armed: dict = {}
 
     def get_price(self, ticker):
         """Live (bid, ask, close_time, status) for one position.
@@ -105,6 +109,15 @@ class PositionManager:
         ALWAYS runs regardless of session stop or any other gate.
         Exits are unconditional.
         """
+        # Drop armed stops for positions that are no longer held — closed by any
+        # other tier, settled, or synced away. A stale entry would make the very
+        # next re-entry on that ticker fire its stop instantly, before the
+        # position had a chance to move at all.
+        if self._stop_armed:
+            for tk in [t for t in self._stop_armed
+                       if t not in self.portfolio.positions]:
+                self._stop_armed.pop(tk, None)
+
         for ticker in list(self.portfolio.positions.keys()):
             pos = self.portfolio.positions.get(ticker)
             if not pos:
@@ -356,12 +369,61 @@ class PositionManager:
                     if ok:
                         self.portfolio.sell(ticker, px, reason="edge_gone ✅")
                         continue
-                if no_pnl_pct <= -_C.NO_STOP and not fresh:
-                    self.portfolio.sell(ticker, no_bid_px, reason="misprice_failed ❌")
-                    continue
+                # CATASTROPHE FIRST, and never delayed. Checked ahead of the
+                # stop so the confirmation window below can never sit on a
+                # position that is still collapsing.
                 if no_pnl_pct <= -_C.MIN_HOLD_CATASTROPHE:
-                    # Catastrophe floor — bypasses the hold by design.
+                    self._stop_armed.pop(ticker, None)
                     self.portfolio.sell(ticker, no_bid_px, reason="no_catastrophe 🛑")
+                    continue
+
+                # THE STOP IS ARMED, THEN FIRED — it does not sell on the tick
+                # that trips it.
+                #
+                # Measured 2026-09-03 (exit_counterfactual.py) over 34 live
+                # misprice_failed exits, following each contract forward through
+                # the recorded ladder:
+                #
+                #     realized at the stop      -0.3572 / contract
+                #     same position at +1m      -0.1626
+                #     same position at +2m      -0.1524
+                #     same position at +5m      -0.1626
+                #     same position at +20m     -0.1624
+                #     held to settlement        -0.3535
+                #
+                # Holding two minutes past the stop was worth +0.2049 a
+                # contract — about $2.25 on an 11-lot. Settlement is as bad as
+                # the stop, so THESE TRADES DO FAIL; the loss is not the
+                # decision to exit, it is the price. The stop reads one
+                # instantaneous tick of a book that whipsaws violently near
+                # expiry: 2026-09-03 B77650 ran -36.1% -> -8.4% -> -41.0% in
+                # 145 seconds and was sold at the bottom of that swing.
+                #
+                # Firing unconditionally at the deadline is deliberate and is
+                # what was measured. Cancelling on recovery would re-expose the
+                # position to the same spike a minute later — which is exactly
+                # the path B77650 took — and the +2m figure above already
+                # averages the trades that recovered together with those that
+                # did not.
+                #
+                # NO_STOP_CONFIRM_SECS = 0 restores the immediate stop.
+                _delay = getattr(_C, "NO_STOP_CONFIRM_SECS", 0.0)
+                if no_pnl_pct <= -_C.NO_STOP and not fresh:
+                    if _delay <= 0:
+                        self.portfolio.sell(ticker, no_bid_px,
+                                            reason="misprice_failed ❌")
+                        continue
+                    armed_at = self._stop_armed.get(ticker)
+                    if armed_at is None:
+                        self._stop_armed[ticker] = time.time()
+                        live_view.log_event(
+                            f"⏳ stop armed {ticker[-18:]} at {no_pnl_pct:+.1%} "
+                            f"— firing in {_delay:.0f}s")
+                if (_delay > 0 and ticker in self._stop_armed
+                        and time.time() - self._stop_armed[ticker] >= _delay):
+                    self._stop_armed.pop(ticker, None)
+                    self.portfolio.sell(ticker, no_bid_px,
+                                        reason="misprice_failed ❌")
                     continue
                 if hours < 0.03:
                     self.portfolio.sell(ticker, no_bid_px, reason="time_forced_no")
