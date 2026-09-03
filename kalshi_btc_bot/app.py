@@ -264,17 +264,42 @@ def main():
                 # Gate EVERY candidate so queued tickers keep being evaluated,
                 # then buy at most one — the best-ratio candidate that fired.
                 # bno_all is already sorted best-ratio first.
-                _fire = None
+                _ready = []
                 for _c in bno_all:
                     _s, _st = pending_e.gate(_c)
                     _msg = pending_e.describe(_c, _st)
                     if _msg:
                         live_view.log_event(_msg) if live_view.ENABLED else print(f"     {_msg}")
-                    if _s and _fire is None:
-                        _fire = _s
+                    if _s:
+                        _ready.append(_s)
+
+                # TRY THE RUNNER-UP. buy_no re-validates against a FRESH quote
+                # and can decline — the ladder snapshot it was ranked on is up
+                # to SCAN_INTERVAL old, and near expiry the bid moves inside
+                # that window (observed 2026-09-02 15:51: ranked on bid $0.17,
+                # fresh bid $0.13, ratio 1.31x -> 1.09x). Previously the cycle
+                # ended there, so a stale top candidate blocked every other
+                # qualifying contract for as long as it stayed top-ranked: that
+                # one ticker was selected and rejected on five consecutive
+                # cycles while nothing else was attempted.
+                #
+                # This loosens NO GATE. Every candidate here already cleared the
+                # same z, distance, price, ratio and net-edge tests, and each
+                # still faces its own fresh-quote re-validation. It only stops
+                # one contract's staleness from consuming the whole scan.
+                #
+                # Capped because each attempt costs a fresh quote plus a book
+                # fetch, and an unbounded loop would spend the scan interval on
+                # a ladder that has moved on.
+                _fire, _ok = None, False
+                _cap = getattr(_C, "BOUNDARY_NO_MAX_ATTEMPTS", 3)
+                for _cand in _ready[:max(1, _cap)]:
+                    if portfolio.buy_no(_cand, _cand["true_prob"], dist,
+                                        spot, vol, regime):
+                        _fire, _ok = _cand, True
+                        break
+
                 if _fire:
-                    _ok = portfolio.buy_no(_fire, _fire["true_prob"], dist,
-                                           spot, vol, regime)
                     # PAIRED WING. Only after the NO leg actually fills — the
                     # wing is a companion to a position, not a trade of its
                     # own, and buying it alone would be an untested strategy.

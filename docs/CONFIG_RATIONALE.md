@@ -841,6 +841,39 @@ re-entry would now be blocked anyway by the 5%
 net-edge floor, so this mainly frees genuinely
 strong repeat signals. Set False to restore.
 
+## BOUNDARY_NO_MAX_ATTEMPTS
+
+**Added 2026-09-03 at 3.** When the top-ranked candidate
+fails its fresh-quote re-validation, the scan now tries the
+next qualifying one instead of ending.
+
+buy_no re-checks the ratio and net edge against a FRESH
+quote, while the candidate was ranked on a ladder snapshot
+up to SCAN_INTERVAL old. Near expiry the bid moves inside
+that window. Observed 2026-09-02 15:51 on
+C-26SEP0216-B77350: ranked on bid $0.17, fresh bid $0.13,
+ratio 1.31x -> 1.09x. Rejected correctly — and then the
+cycle ended, so the same stale contract was selected and
+rejected on five consecutive scans while nothing else was
+attempted.
+
+NOT AN ASK/BID BUG. signals.py has priced the ratio off
+yes_bid since 731be85; this was mis-diagnosed as an
+ask-ranking defect during the 2026-09-03 session and it is
+not. The ranking is correct. The gap is staleness between
+ranking and execution, and the fix is to let the scan move
+on rather than to change any price.
+
+LOOSENS NOTHING. Every attempted candidate already cleared
+the same z, distance, price, ratio and net-edge gates, and
+each still faces its own fresh-quote re-validation before
+filling. At most one NO leg opens per scan, and the wing
+still pairs to whichever leg actually filled.
+
+Capped at 3 because each attempt costs a fresh quote plus a
+book fetch; an unbounded loop would spend the scan interval
+working a ladder that has already moved.
+
 ## BOUNDARY_NO_MIN_NET_EDGE
 
 **0.05 -> 0.04, measured 2026-08-30.** The old bar was rejecting trades by

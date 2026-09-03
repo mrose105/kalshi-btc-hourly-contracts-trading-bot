@@ -134,6 +134,7 @@ BOUNDARY_NO_ZSCORE_MIN      = 1.40                             # |z| must exceed
 BOUNDARY_NO_OTM_MIN         = _INST.boundary_no_otm_min        # don't go deeper than 250 OTM (premium too thin)
 BOUNDARY_NO_OTM_MAX         = _INST.boundary_no_otm_max        # small buffer — not right at the current boundary
 BOUNDARY_NO_OVERPRICING_MIN = 1.25                             # raising this selected for model error  → docs/CONFIG_RATIONALE.md#boundary_no_overpricing_min
+BOUNDARY_NO_MAX_ATTEMPTS    = 3                                # try the runner-up when a stale top candidate fails its fresh quote  → docs/CONFIG_RATIONALE.md#boundary_no_max_attempts
 NO_EXEMPT_FROM_COOLDOWN     = True                             # let NO scans see cooled-off tickers.  → docs/CONFIG_RATIONALE.md#no_exempt_from_cooldown
 BOUNDARY_NO_MIN_NET_EDGE    = 0.04                             # minimum ABSOLUTE edge on the NO side: (1  → docs/CONFIG_RATIONALE.md#boundary_no_min_net_edge
 # ---------------------------------------------------------------------------
