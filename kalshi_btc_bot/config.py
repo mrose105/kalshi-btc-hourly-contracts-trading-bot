@@ -135,6 +135,8 @@ BOUNDARY_NO_OTM_MIN         = _INST.boundary_no_otm_min        # don't go deeper
 BOUNDARY_NO_OTM_MAX         = _INST.boundary_no_otm_max        # small buffer — not right at the current boundary
 BOUNDARY_NO_OVERPRICING_MIN = 1.25                             # raising this selected for model error  → docs/CONFIG_RATIONALE.md#boundary_no_overpricing_min
 BOUNDARY_NO_MAX_ATTEMPTS    = 3                                # try the runner-up when a stale top candidate fails its fresh quote  → docs/CONFIG_RATIONALE.md#boundary_no_max_attempts
+BOUNDARY_NO_VALIDATE_BOOK   = True                             # re-price candidates against resting orders; the bulk feed lags  → docs/CONFIG_RATIONALE.md#boundary_no_validate_book
+BOOK_QUOTE_CACHE_SECS       = 2.0                              # one order-book fetch per ticker per scan
 NO_EXEMPT_FROM_COOLDOWN     = True                             # let NO scans see cooled-off tickers.  → docs/CONFIG_RATIONALE.md#no_exempt_from_cooldown
 BOUNDARY_NO_MIN_NET_EDGE    = 0.04                             # minimum ABSOLUTE edge on the NO side: (1  → docs/CONFIG_RATIONALE.md#boundary_no_min_net_edge
 # ---------------------------------------------------------------------------

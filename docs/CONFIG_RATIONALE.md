@@ -841,6 +841,48 @@ re-entry would now be blocked anyway by the 5%
 net-edge floor, so this mainly frees genuinely
 strong repeat signals. Set False to restore.
 
+## BOUNDARY_NO_VALIDATE_BOOK
+
+**Added 2026-09-08 at True.** Candidates are re-priced
+against the ORDER BOOK before a signal is emitted, ranked
+or logged.
+
+find_boundary_no ranks on the ladder, which comes from the
+bulk /markets feed, and that feed LAGS the resting book.
+Measured 2026-09-03, twelve three-way samples taken
+0.1-0.2s apart: the order book agreed with
+/markets/<ticker> 7/12 and with bulk /markets 1/12, gaps up
+to 5c. On a recorded case (B81450, 23:52 UTC) the bulk feed
+held a 0.16 YES bid for ~30s while the book's best resting
+YES bid was 0.06-0.08 — the bulk value was what the book
+had shown ten seconds earlier.
+
+WHY IT MATTERS RATHER THAN JUST BEING UNTIDY.
+overprice_r = yes_bid / true_prob, so a stale-HIGH bid
+inflates the ratio on exactly the contracts that then
+cannot fill. Ranking on it means ranking by which quote is
+most stale — close to adversarial selection. On 2026-09-08
+all seven overnight signals were phantom; the worst priced
+a 0.27 YES bid against a book whose best bid was 0.06, and
+the "no book depth" rejections were the same error surfacing
+one gate later.
+
+THIS DOES NOT CREATE TRADES. buy_no already rejected these
+against its fresh quote. What changes is that the ranking
+becomes honest and the SIGNAL line stops describing prices
+that do not exist.
+
+SAFETY. Only the top BOUNDARY_NO_MAX_ATTEMPTS are re-priced
+(~90ms each; at most one contract is bought per scan). The
+SAME gate constants are reapplied — validation can only
+remove a candidate, never add one or loosen a bar. A failed
+or crossed book returns (0,0) and the candidate keeps its
+ladder price, because instrumentation must never block a
+trade. Both sides of a Kalshi book are bids, so the YES ask
+is derived as 1 - (best NO bid); test_book_quote.py pins
+that inversion against a hand-computed book and the real
+recorded one. Set False to restore ladder-only pricing.
+
 ## BOUNDARY_NO_MAX_ATTEMPTS
 
 **Added 2026-09-03 at 3.** When the top-ranked candidate

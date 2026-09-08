@@ -244,6 +244,54 @@ def main():
                     portfolio.positions,
                     portfolio.real_cash, portfolio.start_total,
                     all_matches=True)
+                # RE-PRICE AGAINST THE ORDER BOOK BEFORE BELIEVING A SIGNAL.
+                #
+                # find_boundary_no ranks on the ladder, which comes from the
+                # bulk /markets feed, and that feed LAGS the real book.
+                # Measured 2026-09-03 across twelve three-way samples taken
+                # 0.1-0.2s apart: the book agreed with /markets/<ticker> 7/12
+                # and with bulk /markets 1/12. On 2026-09-08 overnight all
+                # SEVEN signals were phantom — the worst quoted a 0.27 YES bid
+                # against a book whose best resting bid was 0.06.
+                #
+                # The bias is one-directional. overprice_r = yes_bid /
+                # true_prob, so a stale-high bid inflates the ratio on exactly
+                # the contracts that then fail at buy time. Ranking on it means
+                # ranking by WHICH QUOTE IS MOST STALE, which is close to
+                # adversarial selection.
+                #
+                # Only the top few are re-priced: one order-book fetch is ~90ms
+                # and we buy at most one contract per scan, so validating the
+                # whole ladder would spend the scan interval to no purpose.
+                # A failed fetch returns (0,0) and the candidate keeps its
+                # ladder price — instrumentation must never block a trade.
+                if bno_all and getattr(_C, "BOUNDARY_NO_VALIDATE_BOOK", True):
+                    _checked, _dropped = [], 0
+                    for _c in bno_all[:max(1, getattr(_C, "BOUNDARY_NO_MAX_ATTEMPTS", 3))]:
+                        _bb, _ba = portfolio.book_quote(_c["ticker"])
+                        if _bb <= 0:
+                            _checked.append(_c)          # no book — keep as-is
+                            continue
+                        _tp = _c["true_prob"]
+                        _r  = (_bb / _tp) if _tp > 0 else 0.0
+                        _ne = (1.0 - _tp) - (1.0 - _bb)
+                        if (_r < _C.BOUNDARY_NO_OVERPRICING_MIN
+                                or _ne < _C.BOUNDARY_NO_MIN_NET_EDGE):
+                            _dropped += 1
+                            continue
+                        # Carry the REAL prices forward so the log line, the
+                        # ranking and buy_no all speak about the same book.
+                        _checked.append({**_c, "bid": _bb, "ask": _ba,
+                                         "no_cost": 1.0 - _bb,
+                                         "overpricing_ratio": _r,
+                                         "net_edge": _ne,
+                                         "book_validated": True})
+                    if _dropped and not _checked:
+                        _m = (f"📕 {_dropped} candidate(s) dropped on the book "
+                              f"(ladder price not resting)")
+                        live_view.log_event(_m) if live_view.ENABLED else print(f"     {_m}")
+                    bno_all = sorted(_checked,
+                                     key=lambda m: -m["overpricing_ratio"])
                 bno_sig = bno_all[0] if bno_all else None
             if bno_sig:
                 if live_view.ENABLED:

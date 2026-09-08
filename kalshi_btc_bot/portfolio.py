@@ -103,6 +103,10 @@ class Portfolio:
         self.real_cash    = 0.0
         self.real_port    = 0.0
         self.stop_cooldowns: dict = {}   # ticker → expiry timestamp after stop loss
+        # ticker → (fetched_at, yes_bid, yes_ask) from the order book. See
+        # book_quote(): the bulk /markets feed lags the real book, so candidates
+        # are re-priced against resting orders before a signal is believed.
+        self._book_quote_cache: dict = {}
         self._session_day = None         # UTC date of the current session — see
                                          # _roll_session(). Without this the
                                          # SESSION_STOP_PCT breaker latches for
@@ -464,6 +468,58 @@ class Portfolio:
         except Exception as e:
             print(f"  ⚠️  orderbook fetch failed {ticker[-18:]}: {e}")
             return {"yes": [], "no": []}
+
+    def book_quote(self, ticker: str) -> tuple:
+        """(yes_bid, yes_ask) from the ORDER BOOK, or (0.0, 0.0) on failure.
+
+        WHY THIS EXISTS. The ladder prices every candidate off the bulk
+        /markets feed, and that feed LAGS the real book. Measured 2026-09-03,
+        twelve three-way samples taken 0.1-0.2s apart: the order book agreed
+        with /markets/<ticker> 7/12 and with bulk /markets only 1/12, with gaps
+        up to 5c. On a recorded example (B81450, 23:52 UTC) the bulk feed
+        reported a 0.16 YES bid for ~30 seconds while the book's best resting
+        YES bid was 0.06-0.08 — the bulk value was what the book had held ten
+        seconds earlier.
+
+        The bias is one-directional and it matters: overprice_r = yes_bid /
+        true_prob, so a stale-high bid inflates the ratio on exactly the
+        contracts that then cannot fill. 2026-09-08 overnight, all seven
+        signals were phantom, one of them pricing a 0.27 YES bid against a book
+        whose best bid was 0.06.
+
+        BOTH SIDES ARE BIDS on Kalshi — "selling" YES is a resting NO buy — so
+        the YES ask is derived as 1 - (best NO bid), not read directly. Getting
+        that inversion wrong would silently corrupt every ratio, which is what
+        test_book_quote.py pins.
+
+        Cached briefly so a scan that evaluates the same ticker repeatedly costs
+        one fetch rather than one per candidate per tick.
+        """
+        now = time.time()
+        ttl = getattr(_C, "BOOK_QUOTE_CACHE_SECS", 2.0)
+        hit = self._book_quote_cache.get(ticker)
+        if hit and now - hit[0] < ttl:
+            return hit[1], hit[2]
+
+        book = self._orderbook(ticker)
+        def _top(levels):
+            best = 0.0
+            for lv in levels or []:
+                p = self._parse_level(lv)
+                if p is not None:
+                    best = max(best, p[0])
+            return best / 100.0
+
+        yes_bid = _top(book.get("yes"))
+        no_bid  = _top(book.get("no"))
+        yes_ask = (1.0 - no_bid) if no_bid > 0 else 0.0
+        if not (0.0 < yes_bid < 1.0) or not (0.0 < yes_ask <= 1.0) or yes_ask <= yes_bid:
+            # An empty or crossed book is not a price. Return (0,0) so callers
+            # fall back to their existing path instead of trading on nonsense.
+            self._book_quote_cache[ticker] = (now, 0.0, 0.0)
+            return 0.0, 0.0
+        self._book_quote_cache[ticker] = (now, yes_bid, yes_ask)
+        return yes_bid, yes_ask
 
     def executable_exit(self, ticker: str, count: int, is_no: bool) -> tuple:
         """(filled, blended_price) that `count` lots would ACTUALLY clear at.
