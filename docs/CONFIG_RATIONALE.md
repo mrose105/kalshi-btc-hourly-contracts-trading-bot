@@ -769,6 +769,50 @@ OTM contracts in the continuation direction. Market overprices a breakout
 that mean reversion says won't happen. Same `is_no` position + exit logic
 as MISPRICE_NO, different entry gate (z-score extremes instead of raw overpricing).
 
+## WIDENED_FOR_EXIT_TESTING
+
+**2026-09-08. TEMPORARY. Revert when the stop test
+finishes.** BOUNDARY_NO_ZSCORE_MIN 1.40 -> 1.00 and
+BOUNDARY_NO_HOURS 0.08/0.30 -> 0.05/0.80.
+
+The purpose is statistical, not economic.
+NO_STOP_CONFIRM_SECS — the delayed stop, and the change
+with the largest measured effect in this repo
+(+0.2049/contract, 34 of 34 trades improved) — had never
+ARMED. At ~1 trade/day it produced zero misprice_failed
+exits in the five days after shipping. Wider gates buy
+trade count, and a slightly worse entry population produces
+MORE -40% breaches, which is exactly the sample the exit
+test needs. PAPER_TRADING is True; the cost is notional.
+
+    old gates      6.0 qualifying expiries/day   net +0.0180/$1
+    widened       11.1 qualifying expiries/day   net +0.0109/$1
+
+1.85x volume for ~0.7c/$1 of measured edge.
+
+TWO LEVERS WERE TRIED AND REJECTED, both by tests rather
+than by judgement:
+
+  ask ceiling 0.30 -> 0.45   test_live_gates.py flags that
+      this admits NO entries below $0.55, a population
+      measured at -36% ROC, and it bought only +1.3
+      expiries/day. Reverted.
+  OTM -250 -> -400           bought ZERO extra expiries/day
+      and broke the config-vs-instrument guard in
+      test_instrument_distances.py. Reverted.
+
+READ THE LEVELS WITH SUSPICION. Both net/$1 figures come
+from the recorded LADDER bid, which lags the resting book
+(see BOUNDARY_NO_VALIDATE_BOOK). NO cost is 1 - bid, so a
+stale-high bid makes every entry look cheaper than it was
+and biases both numbers optimistically. The COMPARISON
+between them is meaningful because both carry the same
+bias; the levels are not. Rebuilding this measurement off
+the `books` stream is in progress.
+
+TO REVERT: BOUNDARY_NO_ZSCORE_MIN = 1.40,
+BOUNDARY_NO_HOURS_MIN = 0.08, BOUNDARY_NO_HOURS_MAX = 0.30.
+
 ## BOUNDARY_NO_ZSCORE_MIN
 
 |z| must exceed this to count as a range extreme (Aug 17 sweep: 1.40-1.50 best NO band)

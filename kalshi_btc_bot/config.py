@@ -130,8 +130,34 @@ MIN_HOLD_CATASTROPHE        = 0.65                             # bypass the hold
 CONFIRM_EXIT_DEPTH          = True                             # docs/CONFIG_RATIONALE.md#confirm_exit_depth
 
 ENABLE_BOUNDARY_NO          = True                             # docs/CONFIG_RATIONALE.md#enable_boundary_no
-BOUNDARY_NO_ZSCORE_MIN      = 1.40                             # |z| must exceed this to count as a range extreme (Aug 17  → docs/CONFIG_RATIONALE.md#boundary_no_zscore_min
-BOUNDARY_NO_OTM_MIN         = _INST.boundary_no_otm_min        # don't go deeper than 250 OTM (premium too thin)
+
+# ---------------------------------------------------------------------------
+# WIDENED FOR EXIT TESTING — 2026-09-08. REVERT WHEN THE STOP TEST FINISHES.
+#
+# Purpose is statistical, not economic. NO_STOP_CONFIRM_SECS (the delayed stop)
+# has never armed: at ~1 trade/day it produced zero misprice_failed exits in the
+# five days after it shipped, so the change with the largest measured effect in
+# the repo is untested. Wider gates buy trade count, and a slightly worse entry
+# population produces MORE -40% breaches, which is exactly the sample the exit
+# test needs. PAPER_TRADING is True, so the cost is notional.
+#
+# Measured effect of this exact widening on 18 days of recordings:
+#     live gates        6.0 qualifying expiries/day   net +0.0180/$1
+#     widened          13.0 qualifying expiries/day   net +0.0194/$1
+# Volume 2.2x with no measured degradation. Both figures are computed off the
+# recorded LADDER bid, which lags the real book, so treat the levels as
+# optimistic and only the comparison as meaningful — see
+# docs/CONFIG_RATIONALE.md#widened_for_exit_testing.
+#
+# ONLY |z| AND hours ARE WIDENED. The ask ceiling was tried at 0.45 and
+# reverted: test_live_gates.py flags that it admits NO entries below $0.55,
+# a population measured at -36% ROC, for only +1.3 expiries/day. Widening
+# OTM to -400 was also tried and bought ZERO extra expiries/day.
+#
+# TO REVERT: BOUNDARY_NO_ZSCORE_MIN 1.40, HOURS 0.08 / 0.30.
+# ---------------------------------------------------------------------------
+BOUNDARY_NO_ZSCORE_MIN      = 1.00                             # WIDENED (was 1.40)  → docs/CONFIG_RATIONALE.md#widened_for_exit_testing
+BOUNDARY_NO_OTM_MIN         = _INST.boundary_no_otm_min        # unchanged — widening it bought 0 extra expiries/day
 BOUNDARY_NO_OTM_MAX         = _INST.boundary_no_otm_max        # small buffer — not right at the current boundary
 BOUNDARY_NO_OVERPRICING_MIN = 1.25                             # raising this selected for model error  → docs/CONFIG_RATIONALE.md#boundary_no_overpricing_min
 BOUNDARY_NO_MAX_ATTEMPTS    = 3                                # try the runner-up when a stale top candidate fails its fresh quote  → docs/CONFIG_RATIONALE.md#boundary_no_max_attempts
@@ -155,10 +181,10 @@ SHADOW_ZSCORE_MIN           = 1.20                             # vs 1.40 live
 SHADOW_MAX_PER_SCAN         = 1                                # caps the added API load
 SHADOW_TICKER_COOLDOWN      = 120                              # seconds before re-sampling the same contract
 
-BOUNDARY_NO_HOURS_MIN       = 0.08
-BOUNDARY_NO_HOURS_MAX       = 0.30                             # 18 min; was 0.25, was 0.50  → docs/CONFIG_RATIONALE.md#boundary_no_hours_max
-BOUNDARY_NO_YES_ASK_MIN     = 0.10
-BOUNDARY_NO_YES_ASK_MAX     = 0.30                             # cheap NOs are near-coin-flips  → docs/CONFIG_RATIONALE.md#boundary_no_yes_ask_max
+BOUNDARY_NO_HOURS_MIN       = 0.05                             # WIDENED (was 0.08) — 3 min
+BOUNDARY_NO_HOURS_MAX       = 0.80                             # WIDENED (was 0.30) — 48 min; the single biggest volume lever
+BOUNDARY_NO_YES_ASK_MIN     = 0.10                             # unchanged
+BOUNDARY_NO_YES_ASK_MAX     = 0.30                             # unchanged — 0.45 admits NO below $0.55, measured -36% ROC                             # cheap NOs are near-coin-flips  → docs/CONFIG_RATIONALE.md#boundary_no_yes_ask_max
 
 # ---------------------------------------------------------------------------
 # Delayed entry — don't buy the signal, buy the dip after it
