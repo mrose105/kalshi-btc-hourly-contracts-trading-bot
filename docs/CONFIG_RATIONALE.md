@@ -771,9 +771,22 @@ as MISPRICE_NO, different entry gate (z-score extremes instead of raw overpricin
 
 ## WIDENED_FOR_EXIT_TESTING
 
-**2026-09-08. TEMPORARY. Revert when the stop test
-finishes.** BOUNDARY_NO_ZSCORE_MIN 1.40 -> 1.00 and
+**2026-09-08. These are the LONG-RUN values as of
+2026-09-11 — DO NOT REVERT MID-RUN.**
+BOUNDARY_NO_ZSCORE_MIN 1.40 -> 1.00 and
 BOUNDARY_NO_HOURS 0.08/0.30 -> 0.05/0.80.
+
+The original wording here said "temporary, revert when the
+stop test finishes". That was wrong in a way that invites
+damage: the stop test NEEDS this configuration to run
+uninterrupted for weeks, so reverting while it is in
+progress destroys the sample it exists to collect. Revert
+only between runs.
+
+BOUNDARY_NO_HOURS_MIN = 0.05 IS INERT. Ladder.find_window()
+filters on config.MIN_HOURS = 0.10 before any strategy gate
+runs, so the 3-minute floor is unreachable. Only the |z| and
+HOURS_MAX changes actually took effect.
 
 The purpose is statistical, not economic.
 NO_STOP_CONFIRM_SECS — the delayed stop, and the change

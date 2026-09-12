@@ -132,29 +132,47 @@ CONFIRM_EXIT_DEPTH          = True                             # docs/CONFIG_RAT
 ENABLE_BOUNDARY_NO          = True                             # docs/CONFIG_RATIONALE.md#enable_boundary_no
 
 # ---------------------------------------------------------------------------
-# WIDENED FOR EXIT TESTING — 2026-09-08. REVERT WHEN THE STOP TEST FINISHES.
+# WIDENED 2026-09-08 FOR EXIT TESTING — DO NOT REVERT MID-RUN.
 #
-# Purpose is statistical, not economic. NO_STOP_CONFIRM_SECS (the delayed stop)
-# has never armed: at ~1 trade/day it produced zero misprice_failed exits in the
-# five days after it shipped, so the change with the largest measured effect in
-# the repo is untested. Wider gates buy trade count, and a slightly worse entry
-# population produces MORE -40% breaches, which is exactly the sample the exit
-# test needs. PAPER_TRADING is True, so the cost is notional.
+# These are the LONG-RUN values as of 2026-09-11, not a short experiment. The
+# earlier wording said "revert when the stop test finishes", which was wrong in
+# a way that invites damage: the stop test NEEDS this configuration to run
+# uninterrupted for weeks, so reverting while it is in progress destroys the
+# very sample it was widened to collect.
 #
-# Measured effect of this exact widening on 18 days of recordings:
-#     live gates        6.0 qualifying expiries/day   net +0.0180/$1
-#     widened          13.0 qualifying expiries/day   net +0.0194/$1
-# Volume 2.2x with no measured degradation. Both figures are computed off the
-# recorded LADDER bid, which lags the real book, so treat the levels as
-# optimistic and only the comparison as meaningful — see
-# docs/CONFIG_RATIONALE.md#widened_for_exit_testing.
+# WHY. NO_STOP_CONFIRM_SECS (the delayed stop) is the largest measured effect in
+# the repo — +0.2049/contract, 34 of 34 trades improved — and it has never
+# ARMED live. Wider gates buy trade count, and a slightly worse entry population
+# produces MORE -40% breaches, which is the sample under test. PAPER_TRADING is
+# True, so the cost is notional.
+#
+# MEASURED EFFECT of exactly these two changes (|z| and hours only) on 18 days:
+#     old gates      6.0 qualifying expiries/day   net +0.0180/$1
+#     widened       11.1 qualifying expiries/day   net +0.0109/$1
+# 1.85x volume for ~0.7c/$1. An earlier version of this comment claimed 13.0/day
+# at +0.0194 — that was the variant which ALSO widened the ask ceiling and OTM,
+# both of which were reverted (see below), so those numbers never applied to
+# what is actually set here.
+#
+# READ THE LEVELS DOWN. Both figures above are computed from the recorded LADDER
+# bid. Re-measured against resting order books (books_rebuild.py, 24 days, 460
+# expiries), the gated edge is +0.0137/$1 with an interval spanning zero, not
+# the +0.0377 ladder prices imply — the ratio gate fires preferentially in the
+# 24% of moments when the ladder bid is stale-high, so it selects the staleness.
+# The comparisons in ladder-priced studies survive; the levels do not.
+#
+# BOUNDARY_NO_HOURS_MIN = 0.05 IS INERT. Ladder.find_window() filters on
+# config.MIN_HOURS = 0.10 before any strategy gate runs, so the 3-minute floor
+# can never be reached. Lowering MIN_HOURS would recover ~3 min/hour but it
+# exists to keep entries clear of the TIME_EXIT_MINS forced exit. Left alone.
 #
 # ONLY |z| AND hours ARE WIDENED. The ask ceiling was tried at 0.45 and
 # reverted: test_live_gates.py flags that it admits NO entries below $0.55,
 # a population measured at -36% ROC, for only +1.3 expiries/day. Widening
 # OTM to -400 was also tried and bought ZERO extra expiries/day.
 #
-# TO REVERT: BOUNDARY_NO_ZSCORE_MIN 1.40, HOURS 0.08 / 0.30.
+# IF YOU DO REVERT (only between runs, never during one):
+#     BOUNDARY_NO_ZSCORE_MIN 1.40, BOUNDARY_NO_HOURS 0.08 / 0.30.
 # ---------------------------------------------------------------------------
 BOUNDARY_NO_ZSCORE_MIN      = 1.00                             # WIDENED (was 1.40)  → docs/CONFIG_RATIONALE.md#widened_for_exit_testing
 BOUNDARY_NO_OTM_MIN         = _INST.boundary_no_otm_min        # unchanged — widening it bought 0 extra expiries/day
