@@ -46,6 +46,55 @@ dead positions, locking out a genuinely better ATM entry.
 
 block new trades if live exposure exceeds tracked exposure by this much
 
+## EXIT_VALIDATE_BOOK
+
+**Added 2026-09-14 at True.** The exit ladder now prices
+off resting orders instead of the bulk /markets feed.
+
+Entries were protected against feed lag by
+BOUNDARY_NO_VALIDATE_BOOK. Exits were not, and the whole
+ladder — the stop trigger, edge_gone, gamma_lock, every
+peak and pnl_pct — derives from the bid/ask taken once at
+the top of PositionManager.manage().
+
+MEASURED 2026-09-14 on C-26SEP1413-B78850, from the
+recorded order payload:
+
+    feed quoted   yes_ask 0.30 -> NO mark 0.70 -> -22.2%
+    resting book  best NO bid 0.41 -> yes_ask 0.59 -> -54%
+
+The mark was 29c wrong. The marks stream records an
+apparent recovery from -46.7% to -22.2% at 16:56:51 that
+never happened: the sell filled at 0.41 seconds later
+against 124 contracts that had been resting there
+throughout. Every exit decision in that window was made
+against a price that did not exist.
+
+A stale mark hurts more at exit than at entry. An entry
+error costs a trade that should not have been taken; an
+exit error means holding, or dumping, a live position on a
+fiction. It also means some of the "gaps" attributed to the
+market in this period — the wing's 0.13 -> 0.05, this
+position's 0.48 -> 0.70 -> 0.41 — may be the feed catching
+up rather than the book moving.
+
+FAIL-SOFT IS THE POINT. book_quote returns (0, 0) for an
+empty, one-sided, crossed or unreachable book, and the feed
+quote then stands. An exit must never be blocked by
+instrumentation. Quotes are cached BOOK_QUOTE_CACHE_SECS,
+so this costs one fetch per position per cycle, not one per
+read — with MAX_POSITIONS = 4 that is at most 4 extra calls
+per 2s cycle. Set False to restore feed-only pricing;
+test_exit_book_marks.py pins both paths.
+
+NOT FIXED HERE, and still open: Portfolio.sell() passes no
+limit_price_c to _walk_book (portfolio.py:1104) while both
+buy paths do, and _walk_book's limit test (`eff >
+limit_price_c`) is written for buys — a sell needs `eff <
+limit_price_c`. Today that cost nothing because 124
+contracts rested at the top level, but on a thin book the
+walk has no floor.
+
 ## EXIT_COOLDOWN_SECS
 
 2026-07-28: added at 120s after snipe_lock exited B63550 at

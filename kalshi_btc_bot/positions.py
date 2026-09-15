@@ -125,6 +125,37 @@ class PositionManager:
 
             bid, ask, close_time, status = self.get_price(ticker)
 
+            # RE-PRICE THE EXIT MARK OFF RESTING ORDERS.
+            #
+            # get_price() serves the bulk /markets feed, which LAGS the book.
+            # Entries were protected against this by BOUNDARY_NO_VALIDATE_BOOK
+            # (0683a03); exits were not, and the whole exit ladder — the stop
+            # trigger, edge_gone, gamma_lock, every peak and pnl_pct below —
+            # runs off `bid`/`ask` set here.
+            #
+            # Measured 2026-09-14 on C-26SEP1413-B78850. The feed quoted
+            # yes_ask 0.30, implying a NO mark of 0.70 and a position at
+            # -22.2%. The order book's best resting NO bid at that instant was
+            # 0.41, implying yes_ask 0.59 and a position at -54%. The mark was
+            # 29c wrong, and the "recovery" from -46.7% to -22.2% that the
+            # marks stream records never happened — the sell filled at 0.41
+            # seconds later, against 124 contracts resting there the whole
+            # time.
+            #
+            # A stale mark here is worse than a stale mark at entry: entry
+            # errors cost a trade you should not have taken, exit errors mean
+            # holding or dumping a position on a price that does not exist.
+            #
+            # Fail-soft by design. book_quote returns (0, 0) on an empty,
+            # crossed or unreachable book, in which case the feed quote stands
+            # — an exit must never be blocked by instrumentation. Results are
+            # cached BOOK_QUOTE_CACHE_SECS so this costs one fetch per position
+            # per cycle, not one per read.
+            if getattr(_C, "EXIT_VALIDATE_BOOK", True):
+                _bb, _ba = self.portfolio.book_quote(ticker)
+                if _bb > 0 and _ba > 0:
+                    bid, ask = _bb, _ba
+
             # Detect settled/expired contracts and purge from local tracking.
             # Live mode: Kalshi auto-credits the settlement payout, next portfolio.sync()
             # reflects it, so a plain delete is correct. Paper mode has no real exchange
