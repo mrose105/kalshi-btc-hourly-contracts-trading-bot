@@ -84,6 +84,7 @@ from kalshi_btc_bot import config as C
 from kalshi_btc_bot import portfolio as portfolio_mod
 from kalshi_btc_bot import positions as positions_mod
 from kalshi_btc_bot import recorder as recorder_mod
+from kalshi_btc_bot.fees import taker_fee
 from kalshi_btc_bot.model import DistModel
 from kalshi_btc_bot.portfolio import Portfolio
 from kalshi_btc_bot.positions import PositionManager
@@ -157,23 +158,67 @@ class BookStore:
         self.rows = 0
 
     def load(self, paths: list[str]) -> None:
-        staged: dict[str, list[tuple[float, dict]]] = defaultdict(list)
         for path in paths:
-            for row in tolerant_jsonl_gz(path):
-                tk = row.get("tk")
-                if not tk:
-                    continue
-                try:
-                    ts = dt.datetime.fromisoformat(row["t"]).timestamp()
-                except Exception:
-                    continue
-                staged[tk].append((ts, {"yes": row.get("yes") or [],
-                                        "no": row.get("no") or []}))
-                self.rows += 1
+            self.load_day(path)
+
+    def load_day(self, path: str) -> None:
+        """Merge one day's books in, keeping each ticker's series time-sorted.
+
+        Called once per day by the streaming loop rather than once for the whole
+        range. Loading every day at once is what killed a 40-day replay with the
+        OOM reaper (exit 137, 2026-09-21): six days is ~440k book rows, each
+        holding two level lists, and forty days is ~3M.
+        """
+        staged: dict[str, list[tuple[float, dict]]] = defaultdict(list)
+        for row in tolerant_jsonl_gz(path):
+            tk = row.get("tk")
+            if not tk:
+                continue
+            try:
+                ts = dt.datetime.fromisoformat(row["t"]).timestamp()
+            except Exception:
+                continue
+            staged[tk].append((ts, {"yes": row.get("yes") or [],
+                                    "no": row.get("no") or []}))
+            self.rows += 1
         for tk, items in staged.items():
             items.sort(key=lambda x: x[0])
-            self._ts[tk] = [t for t, _ in items]
-            self._bk[tk] = [b for _, b in items]
+            if tk in self._ts:
+                merged = sorted(list(zip(self._ts[tk], self._bk[tk])) + items,
+                                key=lambda x: x[0])
+                self._ts[tk] = [t for t, _ in merged]
+                self._bk[tk] = [b for _, b in merged]
+            else:
+                self._ts[tk] = [t for t, _ in items]
+                self._bk[tk] = [b for _, b in items]
+
+    def prune(self, before: float) -> int:
+        """Drop books stamped before `before`; forget tickers left with none.
+
+        A position here is an hourly contract, so no book older than its life can
+        be needed to price an exit. Pruning too TIGHT would be silent and wrong —
+        at() would return (None, inf) for a live position and the exit would fill
+        on the near-expiry fallback instead of the real book — so the retention
+        window is set from how long a position can live, not from a memory
+        target.
+        """
+        dropped = 0
+        for tk in list(self._ts):
+            ts = self._ts[tk]
+            i = bisect.bisect_left(ts, before)
+            if i <= 0:
+                continue
+            dropped += i
+            if i >= len(ts):
+                del self._ts[tk]
+                del self._bk[tk]
+            else:
+                self._ts[tk] = ts[i:]
+                self._bk[tk] = self._bk[tk][i:]
+        return dropped
+
+    def live_rows(self) -> int:
+        return sum(len(v) for v in self._ts.values())
 
     def at(self, ticker: str, when: float) -> tuple[dict | None, float]:
         """Returns (book, staleness_seconds). (None, inf) when nothing was
@@ -297,9 +342,21 @@ class ReplayPortfolio(Portfolio):
         book, stale = self._books.at(ticker, CLOCK.now)
         if book is None:
             self.no_book_events += 1
-            return {}
+            # BOTH SIDES MUST BE PRESENT, even when empty. buy_no and sell index
+            # the result directly — `self._orderbook(ticker)["yes"]`
+            # (portfolio.py:925) and `["no"]` (portfolio.py:1104) — so returning
+            # a bare {} raises KeyError instead of declining. Crashed a 40-day
+            # run on 2026-09-21 the moment it reached a ticker with no recorded
+            # depth; it had never surfaced because the session stop was halting
+            # the replay on day 14 before it got there.
+            #
+            # Empty levels are the honest answer: _walk_book returns (0, 0.0),
+            # the caller logs "no book depth" and declines. Depth is only
+            # recorded for a subset of tickers, so this is a routine outcome,
+            # not an error.
+            return {"yes": [], "no": []}
         self.stale_samples.append(stale)
-        return book
+        return {"yes": book.get("yes") or [], "no": book.get("no") or []}
 
     def _fresh_quote(self, ticker: str, attempts: int = 3) -> tuple:
         hit = self._ladder._quotes.get(ticker)
@@ -366,39 +423,70 @@ def run(start: str, end: str, capital: float, verbose: bool) -> dict:
         raise SystemExit(f"no universe recordings in {start}..{end} "
                          "(universe starts 2026-08-12)")
 
+    # STREAMED DAY BY DAY. Holding the whole range killed a 40-day run with the
+    # OOM reaper (exit 137) and made 13 days time out: the tick list, the quote
+    # list and every ticker's book series were all resident at once, and six days
+    # alone is ~195k ticks and ~440k book rows. Days are now loaded one at a time
+    # and books are pruned behind the cursor, so peak memory tracks the retention
+    # window rather than the length of the range.
+    #
+    # The spot series is the one thing still read whole: it is only timestamps
+    # and floats (~35k/day), and settlement for a 23:00 expiry has to resolve
+    # into the FOLLOWING day's file, so it cannot be streamed alongside the rest.
     books = BookStore()
-    books.load(bk_paths)
     s_ts, s_sp = build_spot_series(q_paths)
-    print(f"  loaded {len(uni_paths)} universe / {len(bk_paths)} book / "
-          f"{len(q_paths)} quote days · {books.rows:,} book rows · "
-          f"{len(s_ts):,} spot samples")
+    print(f"  {len(uni_paths)} universe / {len(bk_paths)} book / "
+          f"{len(q_paths)} quote days · {len(s_ts):,} spot samples · "
+          f"streaming one day at a time")
 
-    ticks: list[dict] = []
-    for p in uni_paths:
-        ticks.extend(tolerant_jsonl_gz(p))
-    ticks.sort(key=lambda r: r.get("t", ""))
+    def _day_of(p: str) -> str:
+        return Path(p).stem.split("_")[1][:10]
 
-    # The universe stream carries {t, spot, win, m} and NO regime — regime lives
-    # in the quotes stream. Reading row["rg"] off a universe row yields None for
-    # every tick, which skips the signal call entirely and reports a clean zero
-    # rather than an error. Same failure shape as the no_threshold gate.
-    qrows: list[dict] = []
-    for p in q_paths:
-        qrows.extend(tolerant_jsonl_gz(p))
-    qrows.sort(key=lambda r: r.get("t", ""))
-    before = len(ticks)
-    ticks = join_regimes(ticks, qrows, tolerance_secs=5)
-    print(f"  {before:,} universe ticks -> {len(ticks):,} with a regime joined")
+    by_u = {_day_of(p): p for p in uni_paths}
+    by_b = {_day_of(p): p for p in bk_paths}
+    by_q = {_day_of(p): p for p in q_paths}
 
-    # Recorded ticker -> close_time, so the near-expiry fallback can answer with
-    # the real close rather than "", which _hours_from() turns into 1.0 and which
-    # would make an expired contract look like it had an hour left.
+    # A position is an hourly contract, so two hours of book history is twice
+    # what any live exit can reach back for.
+    BOOK_RETENTION_SECS = 2 * 3600
+
+    # ticker -> close_time, so the near-expiry fallback answers with the real
+    # close rather than "", which _hours_from() turns into 1.0 and would make an
+    # expired contract look like it had an hour left. Populated as days stream;
+    # ReplayClient holds this dict by reference, and a ticker is always seen on
+    # the ladder before it can be held, so it is filled before it is needed.
     close_times: dict[str, str] = {}
-    for r in ticks:
-        for m in r.get("m") or []:
-            tk, ct = m.get("tk"), m.get("ct")
-            if tk and ct:
-                close_times[tk] = ct
+
+    def tick_stream():
+        """Yields regime-joined universe ticks, one day's worth at a time."""
+        for d in sorted(by_u):
+            if d in by_b:
+                books.load_day(by_b[d])
+            rows = tolerant_jsonl_gz(by_u[d])
+            rows.sort(key=lambda r: r.get("t", ""))
+            qrows = tolerant_jsonl_gz(by_q[d]) if d in by_q else []
+            qrows.sort(key=lambda r: r.get("t", ""))
+            # The universe stream carries {t, spot, win, m} and NO regime —
+            # regime lives in the quotes stream. Reading row["rg"] off a
+            # universe row yields None for every tick, which skips the signal
+            # call entirely and reports a clean zero rather than an error.
+            joined = join_regimes(rows, qrows, tolerance_secs=5)
+            del rows, qrows
+            for r in joined:
+                for m in r.get("m") or []:
+                    tk, ct = m.get("tk"), m.get("ct")
+                    if tk and ct:
+                        close_times[tk] = ct
+            yield from joined
+            # Prune AFTER the day, so a position still open across midnight
+            # keeps the history its exit will price against.
+            if joined:
+                try:
+                    last = dt.datetime.fromisoformat(joined[-1]["t"]).timestamp()
+                    books.prune(last - BOOK_RETENTION_SECS)
+                except Exception:
+                    pass
+            del joined
 
     # Never write recordings from a replay.
     recorder_mod.ENABLED = False
@@ -426,15 +514,35 @@ def run(start: str, end: str, capital: float, verbose: bool) -> dict:
     started = _wall.time()
     day = None
     sink = _Null()
-    for i, row in enumerate(ticks):
+    n_ticks = 0
+    for i, row in enumerate(tick_stream()):
+        n_ticks = i + 1
         try:
             now = dt.datetime.fromisoformat(row["t"])
         except Exception:
             continue
         if now.date() != day:
+            # SESSION STOP IS PER SESSION, SO RESET ITS PEAK EACH DAY.
+            #
+            # can_trade() halts new entries when equity falls SESSION_STOP_PCT
+            # below peak_total, and peak_total is never reset. Live that is a
+            # per-session circuit breaker — every restart re-baselines it — but
+            # a multi-day replay treats it as an ALL-TIME halt. Measured
+            # 2026-09-21 on the first 40-day run: entries froze at 18 on
+            # 2026-08-25 and the remaining 26 days traded nothing, while the
+            # Sep 15-20 window alone produces 36 entries.
+            #
+            # Re-baselining the peak (not the equity) at each day boundary makes
+            # it a DAILY drawdown limit, which is the closest honest analogue to
+            # how the bot actually runs. Cumulative P&L is untouched.
+            if day is not None:
+                pf.peak_total = pf.total_value()
             day = now.date()
-            print(f"    {day}  tick {i:>7,}/{len(ticks):,}  "
-                  f"entries={entries}  P&L=${pf.realized_pnl:+.2f}  "
+            # No total to count against — the stream is not materialised.
+            # `books` is the live row count after pruning, which is the number
+            # worth watching: if it grows without bound the pruning is broken.
+            print(f"    {day}  tick {i:>8,}  entries={entries}  "
+                  f"P&L=${pf.realized_pnl:+.2f}  books={books.live_rows():,}  "
                   f"[{_wall.time()-started:.0f}s]", file=sys.stderr, flush=True)
         CLOCK.now = now.timestamp()
         ladder.publish(row, CLOCK.now)
@@ -497,7 +605,7 @@ def run(start: str, end: str, capital: float, verbose: bool) -> dict:
 
     return {
         "entries": entries, "portfolio": pf, "client": client,
-        "ticks": len(ticks),
+        "ticks": n_ticks,
     }
 
 
@@ -505,10 +613,33 @@ def report(res: dict, capital: float) -> None:
     pf: ReplayPortfolio = res["portfolio"]
     sells = [r for r in pf.log if r["action"] == "sell"]
     print(f"\n{'═'*62}\n  EXIT-LADDER REPLAY — real quotes, real depth\n{'─'*62}")
+    # FEES ARE NOT IN realized_pnl. portfolio.sell computes
+    # pnl = (bid - entry) * count and charges the taker fee against cash
+    # separately, so pf.realized_pnl is GROSS. Reporting it as "return" without
+    # saying so overstates the result by roughly 2.8% of notional per round
+    # trip — which on this strategy is larger than the gross edge itself.
+    fees = 0.0
+    notional = 0.0
+    for r in pf.log:
+        try:
+            n, px = int(r["count"]), float(r["price"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        fees += taker_fee(n, px)
+        if r["action"] == "buy":
+            notional += n * px
+    net = pf.realized_pnl - fees
+
     print(f"  Entries:            {res['entries']}")
     print(f"  Still open at end:  {len(pf.positions)}")
-    print(f"  Realized P&L:       ${pf.realized_pnl:+.2f}")
-    print(f"  Return:             {pf.realized_pnl / capital:+.2%}")
+    print(f"  Gross P&L:          ${pf.realized_pnl:+.2f}   "
+          f"({pf.realized_pnl / notional:+.2%} of notional)" if notional else "")
+    print(f"  Taker fees:         ${-fees:+.2f}   "
+          f"({fees / notional:.2%} of notional)" if notional else "")
+    print(f"  NET P&L:            ${net:+.2f}")
+    print(f"  Return on capital:  {net / capital:+.2%}   "
+          f"(gross {pf.realized_pnl / capital:+.2%})")
+    print(f"  Notional traded:    ${notional:,.0f}")
     if pf.stale_samples:
         s = sorted(pf.stale_samples)
         print(f"  Book staleness:     median {s[len(s)//2]:.1f}s  "
