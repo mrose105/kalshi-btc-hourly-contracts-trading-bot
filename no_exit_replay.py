@@ -321,6 +321,10 @@ class ReplayPortfolio(Portfolio):
         self.stale_samples: list[float] = []
         self.no_book_events = 0
         self.log: list[dict] = []
+        # ticker -> the regime/signal context at ENTRY, for slicing exits by a
+        # gate afterwards. Written by the driver when a position opens; survives
+        # the position being popped on close, which is why it lives here.
+        self._ctx_seen: dict[str, dict] = {}
 
     def _log_trade(self, action, ticker, side, count, price, true_prob=None,
                    pnl=None, peak_pnl_pct=None, reason="", **kw):
@@ -332,10 +336,16 @@ class ReplayPortfolio(Portfolio):
         bot's real rows — the same file every P&L number in this repo is
         computed from. Removed by hand; this override is why it cannot recur.
         """
+        # EVERY close path pops the position BEFORE logging (sell, try_maker_fill,
+        # settle_paper_position), so reading pos["_ctx"] here always finds
+        # nothing. The entry context is kept in a side table instead, written
+        # when the position is opened and read here.
+        ctx = self._ctx_seen.get(ticker) or {} if action == "sell" else {}
         self.log.append({
             "t": dt.datetime.fromtimestamp(CLOCK.now, UTC),
             "action": action, "ticker": ticker, "count": count,
             "price": price, "pnl": pnl, "reason": (reason or "").strip(),
+            "ctx": ctx,
         })
 
     def _orderbook(self, ticker: str) -> dict:
@@ -599,6 +609,21 @@ def run(start: str, end: str, capital: float, verbose: bool) -> dict:
                            float(spot), float(vol), regime)
         if ok:
             entries += 1
+            # Stamp the ENTRY CONTEXT onto the position. Slicing exits by a gate
+            # afterwards needs the gate's value AT ENTRY, and nothing in
+            # trades.csv or the log carries it. Kept out of the bot's own
+            # Portfolio on purpose: this is harness instrumentation.
+            _ctx = None
+            if sig["ticker"] in pf.positions:
+                _ctx = {
+                    "z": float(regime.get("zscore") or 0.0),
+                    "regime": regime.get("regime"),
+                    "direction": regime.get("direction"),
+                    "true_prob": float(sig.get("true_prob") or 0.0),
+                    "hours": float(sig.get("hours") or 0.0),
+                    "vr": float((row.get("rg") or {}).get("vr") or 0.0),
+                }
+                pf._ctx_seen[sig["ticker"]] = _ctx
             if verbose:
                 print(f"  [{now:%m-%d %H:%M}] BUY_NO {sig['ticker'][-18:]} "
                       f"true={float(sig.get('true_prob') or 0):.0%}")
@@ -708,6 +733,8 @@ def _stats(pf: "ReplayPortfolio", capital: float,
             trips.append({
                 "day": r["t"].date(),
                 "net": (r["pnl"] or 0.0) - entry_fee - r.get("fee", 0.0),
+                "reason": r.get("reason") or "",
+                **(r.get("ctx") or {}),
             })
     if not trips:
         return
@@ -732,6 +759,12 @@ def _stats(pf: "ReplayPortfolio", capital: float,
         with open(dump, "w") as fh:
             json.dump({str(d): by_day[d] for d in days}, fh)
         print(f"  per-day nets written to {dump}")
+        # Per-TRIP records too, carrying the entry context. One run then
+        # supports slicing by any entry gate without re-running the replay.
+        tpath = dump.replace(".json", "") + "_trips.json"
+        with open(tpath, "w") as fh:
+            json.dump([{**t, "day": str(t["day"])} for t in trips], fh)
+        print(f"  per-trip records written to {tpath}")
 
     rng = np.random.default_rng(20260927)
     B = 20000
