@@ -469,6 +469,96 @@ class Portfolio:
             print(f"  ⚠️  orderbook fetch failed {ticker[-18:]}: {e}")
             return {"yes": [], "no": []}
 
+    def try_maker_fill(self, ticker: str) -> bool:
+        """Fill a rested profit exit if the book has reached its limit.
+
+        Called every position-check tick. Returns True when the position was
+        closed at the resting price, paying NO taker fee — Kalshi charges the
+        taker only.
+
+        THE FILL TEST IS CONSERVATIVE AND MUST STAY THAT WAY. Our order is
+        filled here only when the standing bid on our side reaches our price,
+        i.e. someone came to us. A real resting order can also be hit by a
+        taker crossing the spread without top-of-book ever printing there, so
+        this UNDERCOUNTS fills. That is the safe direction: a maker simulation
+        that flatters itself silently inflates every paper result that follows,
+        which is worse than the fee it is trying to save.
+
+        THE ORDER IS PEGGED, NOT PARKED. The ladder re-runs the exit tiers on
+        the position every tick, so as long as the profit rule keeps firing
+        sell() overwrites maker_rest one tick inside the CURRENT bid. The limit
+        therefore follows the market instead of going stale, and `since` is a
+        last-repriced stamp rather than an age. If the profit rule stops firing
+        the last limit simply stays put: it can only fill if someone bids up to
+        it, which is a price we were happy with when we set it.
+
+        Cancels itself if the position is gone or the count has gone to zero.
+        There is no timeout and no cancel-on-drift — see the MAKER EXIT note in
+        sell() for why.
+        """
+        with self.lock:
+            pos = self.positions.get(ticker)
+            rest = (pos or {}).get("maker_rest")
+        if not pos or not rest:
+            return False
+
+        is_no = bool(pos.get("is_no"))
+        book = self._orderbook(ticker)
+        levels = book.get("no" if is_no else "yes") or []
+        best = 0.0
+        for lv in levels:
+            p = self._parse_level(lv)
+            if p is not None:
+                best = max(best, p[0])
+        best /= 100.0
+        if best <= 0:
+            return False
+
+        # Someone is bidding at or above our limit — we get our price.
+        if best + 1e-9 < rest["price"]:
+            return False
+
+        count = int(pos.get("count") or 0)
+        if count <= 0:
+            with self.lock:
+                self.positions.get(ticker, {}).pop("maker_rest", None)
+            return False
+
+        px = rest["price"]
+        with self.lock:
+            pos = self.positions.get(ticker)
+            if not pos:
+                return False
+            pos.pop("maker_rest", None)
+            cost_basis = pos["cost"]
+            # NO taker fee: this is a maker fill.
+            self.real_cash += px * count
+            self.real_port = max(0.0, self.real_port - cost_basis)
+            pnl = (px - pos["entry"]) * count
+            self.realized_pnl += pnl
+            peak_val = pos.get("peak_bid", pos["entry"])
+            peak_pct = ((peak_val - pos["entry"]) / pos["entry"]
+                        if pos["entry"] > 0 else 0.0)
+            self.positions.pop(ticker, None)
+            self.trades += 1
+
+        reason = f"{rest['reason'].strip()} (maker)"
+        self._log_trade("sell", ticker, "no" if is_no else "yes", count, px,
+                        pnl=pnl, peak_pnl_pct=peak_pct, reason=reason)
+        live_view.log_event(
+            f"📤 SELL ✅ [{reason:22}] {ticker[-18:]} x{count} @ ${px:.3f} "
+            f"pnl=${pnl:+.2f} — MAKER, no exit fee")
+        live_view.drop_position(ticker)
+        return True
+
+    def cancel_maker_rest(self, ticker: str) -> None:
+        """Drop a resting exit. Called before any urgent exit crosses, so a
+        stop is never competing with our own stale limit."""
+        with self.lock:
+            pos = self.positions.get(ticker)
+            if pos and pos.pop("maker_rest", None):
+                live_view.log_event(f"↩️  cancelled rest {ticker[-18:]}")
+
     def book_quote(self, ticker: str) -> tuple:
         """(yes_bid, yes_ask) from the ORDER BOOK, or (0.0, 0.0) on failure.
 
@@ -1091,11 +1181,53 @@ class Portfolio:
             "stop", "time", "near_zero", "failed", "forced",
         ))
         if urgent:
+            # An urgent exit cancels any resting profit limit FIRST, so a stop
+            # never competes with our own stale order for the same contracts.
+            # Done here rather than at the call sites because sell() is the only
+            # place that executes: a new urgent caller (expiry sweep, sync,
+            # watchlist) would otherwise silently skip the cancel.
+            if _C.MAKER_EXIT_ENABLED:
+                self.cancel_maker_rest(ticker)
             fresh_bid, fresh_ask = self._fresh_quote(ticker, attempts=1)
             fresh_exit = (max(0.0, 1.0 - fresh_ask)
                           if is_no and fresh_ask > 0 else fresh_bid)
             if fresh_exit > bid:
                 bid = fresh_exit
+
+        # ── MAKER EXIT ──────────────────────────────────────────────────────
+        # A PROFIT exit rests at a limit instead of crossing. Crossing pays the
+        # taker fee AND gives up the spread; resting one tick inside the
+        # standing bid does neither, and on this strategy the round-trip fee
+        # (~2.5% of notional) is larger than the gross edge (~1.6%).
+        #
+        # STOPS ALWAYS CROSS, and `urgent` above is exactly that set —
+        # stop_35%, stop_65%, misprice_failed, time_forced_no. On a stop the
+        # point is to be out: an unfilled resting order leaves the position
+        # live in precisely the case that motivated exiting it.
+        #
+        # THERE IS NO TIMEOUT, on purpose. If a rested profit exit never fills,
+        # the position simply stays open and the ladder keeps running over it —
+        # the stop and time_forced_no tiers are still live underneath, so
+        # nothing can get stuck. A timeout that crossed on expiry would
+        # reintroduce the taker fee this exists to avoid, and a 2026-09-27
+        # measurement of "rest T seconds then cross" was WORSE than crossing
+        # immediately at every T (-$8.69 at 60s over 71 exits), because the
+        # price drifts while you wait and you pay the fee anyway.
+        if (_C.MAKER_EXIT_ENABLED and not urgent and _C.PAPER_TRADING):
+            tick = _C.MAKER_EXIT_TICKS_INSIDE / 100.0
+            rest_px = round(bid + tick, 2)
+            if 0.0 < rest_px < 1.0:
+                with self.lock:
+                    pos_now = self.positions.get(ticker)
+                    if pos_now is not None:
+                        pos_now["maker_rest"] = {
+                            "price": rest_px, "reason": reason,
+                            "since": time.time(),
+                        }
+                live_view.log_event(
+                    f"⏳ resting {ticker[-18:]} @ ${rest_px:.2f} "
+                    f"({reason.strip()}) — bid ${bid:.2f}, no taker fee if hit")
+                return False
 
         if _C.PAPER_TRADING:
             # Closing a YES long matches resting YES bids directly (no price

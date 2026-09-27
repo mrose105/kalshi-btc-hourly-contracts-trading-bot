@@ -25,6 +25,12 @@ SESSION_STOP_PCT            = 0.03                             # stop NEW entrie
 MIN_CASH_FLOOR              = 0.25                             # never trade with less than $0.25
 UNTRACKED_EXPOSURE_LIMIT    = 0.25                             # block new trades if live exposure exceeds tracked  → docs/CONFIG_RATIONALE.md#untracked_exposure_limit
 EXIT_RETRY_COOLDOWN         = 10                               # seconds to wait before retrying an unfilled live exit
+# ---------------------------------------------------------------------------
+# Maker exits — rest profit exits instead of crossing
+# ---------------------------------------------------------------------------
+MAKER_EXIT_ENABLED          = True                             # rest PROFIT exits at a limit; stops always cross  → docs/CONFIG_RATIONALE.md#maker_exit_enabled
+MAKER_EXIT_TICKS_INSIDE     = 1                                # ticks better than the standing bid to rest at
+
 STOP_COOLDOWN_SECS          = 300                              # block re-entry on same ticker for 5 min after stop loss
 EXIT_COOLDOWN_SECS          = 300                              # block re-entry on same ticker after a *profitable* exit.  → docs/CONFIG_RATIONALE.md#exit_cooldown_secs
 FORCE_EXIT_SLIPPAGE_CENTS   = 2                                # cross stale bids by this many cents on urgent exits

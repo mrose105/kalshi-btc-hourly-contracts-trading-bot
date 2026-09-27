@@ -123,6 +123,16 @@ class PositionManager:
             if not pos:
                 continue
 
+            # A rested profit exit is checked BEFORE the ladder re-evaluates.
+            # If the book has come to our price we are done, and re-running the
+            # tiers could otherwise replace a maker fill with a taker one.
+            if getattr(_C, "MAKER_EXIT_ENABLED", False):
+                try:
+                    if self.portfolio.try_maker_fill(ticker):
+                        continue
+                except Exception:
+                    pass          # instrumentation must never block the ladder
+
             bid, ask, close_time, status = self.get_price(ticker)
 
             # RE-PRICE THE EXIT MARK OFF RESTING ORDERS.

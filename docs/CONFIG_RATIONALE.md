@@ -1663,3 +1663,73 @@ TRENDING (0.3) and BREAKOUT (0.5) are unchanged and UNMEASURED — TRENDING does
 not trade (find_boundary_no gates on RANGING/REVERTING) so there was no
 population to measure them on. They are config-gated now only so they are
 sweepable. Do not read their presence as validation.
+
+## MAKER_EXIT_ENABLED
+
+`True`. A PROFIT exit rests at a limit one tick inside the standing bid instead
+of crossing. A STOP always crosses.
+
+### Why
+
+The binding constraint on this strategy is arithmetic, not forecasting. Gross
+edge is about ±1.6% of notional against roughly 2.5% in round-trip taker fees,
+and the fee rate is size-invariant (1.08% at 12 contracts, 1.03% at 1,200), so
+nothing about sizing fixes it. Kalshi charges the **taker only** and settlement
+is free. Every exit that rests instead of crossing removes one of the two fees
+from the round trip and keeps the spread rather than paying it.
+
+### Why stops still cross
+
+The user's call, and it is the right one: *"rest only on profit exits, stops
+keep crossing."* On a stop the objective is to be out. A resting order that does
+not fill leaves the position live in exactly the scenario that motivated exiting
+it. `sell()` classifies `stop`, `time`, `near_zero`, `failed`, `forced` as
+urgent — that is `stop_35%`, `stop_65%`, `misprice_failed`, `time_forced_no` —
+and those bypass the rest branch entirely. An urgent exit also calls
+`cancel_maker_rest()` first, so a stop is never competing with our own stale
+limit for the same contracts. The cancel lives inside `sell()` rather than at
+the call sites because `sell()` is the only place that executes: a new urgent
+caller (expiry sweep, position sync, watchlist) would otherwise silently skip
+it.
+
+### Why there is no timeout
+
+Measured 2026-09-27 in `maker_exit_policy.py` over 71 profit exits with a
+workable spread: "rest T seconds, then cancel and cross at the then-current
+price" was **worse than crossing immediately at every T tested** — −$8.69 at
+60s. The price drifts while you wait and you pay the fee anyway, so the timeout
+is where the loss comes from, not the resting. An earlier `maker_fill_rate.py`
+estimate of +2.7¢/exit was wrong for the opposite reason: it scored unfilled
+rests as zero change rather than as a later, worse cross.
+
+So a rest has no expiry. If it never fills the position stays open and the
+ladder keeps running over it — the stop and `time_forced_no` tiers are still
+live underneath, so nothing can get stuck, and worst case the contract settles,
+which is free. The order is also **pegged, not parked**: while the profit rule
+keeps firing, `sell()` rewrites the limit one tick inside the current bid every
+tick, so it tracks the market instead of going stale.
+
+### The fill test is deliberately conservative
+
+`try_maker_fill()` fills only when the standing bid on our side reaches our
+price — someone came to us. A real resting order can also be hit by a taker
+crossing the spread without top-of-book ever printing there, so this
+**undercounts** fills. That is the safe direction: a maker simulation that
+flatters itself silently inflates every paper result that follows it, which is
+worse than the fee it is trying to save. Expect live maker fills to beat what
+paper records here, not the reverse.
+
+### Scope
+
+`_C.PAPER_TRADING` only. Live Kalshi orders are all IOC today; there is no GTC
+order plumbing yet, so enabling this for real money needs a resting-order path
+and cancel-on-fill reconciliation first. Pinned by `test_maker_exit.py`
+(32 checks), including that `MAKER_EXIT_ENABLED = False` restores the previous
+crossing behaviour exactly.
+
+## MAKER_EXIT_TICKS_INSIDE
+
+`1`. Ticks better than the standing bid to rest at. One tick is the smallest
+improvement that puts us ahead of the queue at a price better than crossing.
+Larger values ask for more and fill less often; the fee saved is the same either
+way, so the extra ticks are pure fill-rate risk with no fee benefit.
