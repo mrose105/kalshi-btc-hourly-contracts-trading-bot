@@ -100,3 +100,4 @@ montecarlo.png
 .claude/worktrees/
 thesis_rows.npz
 books_rows.npz
+.replay_out/
