@@ -1796,3 +1796,53 @@ exit fee, and removing it converts scratches into wins.
 
 Still net negative and still not significant (one-sided bootstrap p = 0.537).
 Fees at 1.83% remain larger than gross edge at 1.66% of notional.
+
+## BOUNDARY_NO_ZSCORE_MIN (re-tested 2026-09-27)
+
+Stays at `1.00`. Raising it does not survive correction.
+
+Sliced 194 replay round trips (08-12..09-26) by |z| at entry. The best-looking
+cut, |z| in [2.0, 2.5), is +$16.68 on 33 trips (+$0.505/trip) at an uncorrected
+one-sided p of 0.0386. It fails three ways:
+
+**Max-statistic permutation p = 0.1764.** Twelve cuts were scanned (eight floors,
+four bands) and the winner reported. Shuffling the z labels and re-running the
+whole scan gives a best cut of +$14.52 median and +$30.40 at p95 — the observed
++$22.61 is unremarkable against that. The uncorrected p was 4.6x too optimistic.
+This is the same error that produced the retracted compression-gate result.
+
+**Not monotone.** Per-trip net across bands: -0.104, -0.142, **+0.505**, -0.215
+for 1.0-1.5, 1.5-2.0, 2.0-2.5, 2.5+. A real edge does not reverse at the extreme.
+
+**21 day-clusters**, below the MIN_CLUSTERS=30 bar for quoting an interval.
+
+### The "RANGING at high z" idea is structurally unavailable
+
+`RANGING` is the `else` branch of `RegimeEngine.detect`. A bar with
+`abs(z) > REVERT_ZSCORE` (1.5) and `abs(accel) < 0.001` is classified
+`REVERTING`, and `find_boundary_no` already accepts
+`r in ("RANGING", "REVERTING")`. So a RANGING bar at |z|>=2 is high-z *and
+accelerating* — an early trend that has not yet strung together `TREND_BARS`
+consecutive bars. It is 2.3% of RANGING bars.
+
+From 991,232 September regime samples:
+
+| | share of time | |z|>=2 within regime |
+|---|---|---|
+| \|z\| >= 1.0 (live gate) | 55.0% | — |
+| \|z\| >= 2.0 | 14.1% | — |
+| RANGING | | 2.3% |
+| REVERTING | | 45.8% |
+| TRENDING | | 17.8% |
+
+There is no candidate set hidden behind the z floor; the high-z opportunity is
+already in scope through REVERTING.
+
+### Regime split, also noise
+
+RANGING -$11.87 (118 trips, 38 clusters, p=0.558) vs REVERTING +$9.05 (76 trips,
+33 clusters, p=0.553). Paired within-day, REVERTING - RANGING is +$0.354/trip,
+95% [-0.183, +0.906], p=0.204, 18/32 days. The sign is opposite to the earlier
+"RANGING is the only positive regime" finding, but at p=0.204 that weakens
+confidence in it rather than replacing it. TRENDING is untouched — the gate
+excludes it, so this sample contains none.
