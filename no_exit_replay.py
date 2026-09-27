@@ -609,7 +609,7 @@ def run(start: str, end: str, capital: float, verbose: bool) -> dict:
     }
 
 
-def report(res: dict, capital: float) -> None:
+def report(res: dict, capital: float, dump: str | None = None) -> None:
     pf: ReplayPortfolio = res["portfolio"]
     sells = [r for r in pf.log if r["action"] == "sell"]
     print(f"\n{'═'*62}\n  EXIT-LADDER REPLAY — real quotes, real depth\n{'─'*62}")
@@ -674,10 +674,11 @@ def report(res: dict, capital: float) -> None:
         print(f"  Maker exits (no fee): {maker_sells} of {len(sells)} "
               f"({maker_sells/len(sells):.0%})")
     print(f"{'═'*62}")
-    _stats(pf, capital)
+    _stats(pf, capital, dump)
 
 
-def _stats(pf: "ReplayPortfolio", capital: float) -> None:
+def _stats(pf: "ReplayPortfolio", capital: float,
+           dump: str | None = None) -> None:
     """Day-clustered bootstrap and an equity-path Monte Carlo.
 
     WHY CLUSTERED BY DAY, not by trade. Trades inside one hour share a spot
@@ -721,6 +722,16 @@ def _stats(pf: "ReplayPortfolio", capital: float) -> None:
     if len(days) < 30:
         print(f"  ⚠️  {len(days)} clusters is below the MIN_CLUSTERS=30 bar — "
               f"interval below is indicative only.")
+
+    if dump:
+        # Per-day nets, for a PAIRED comparison against another run. Comparing
+        # two runs by their totals alone cannot separate the treatment from
+        # day-luck, because both runs saw the same 39 days; the paired
+        # difference can. See paired_delta.py.
+        import json
+        with open(dump, "w") as fh:
+            json.dump({str(d): by_day[d] for d in days}, fh)
+        print(f"  per-day nets written to {dump}")
 
     rng = np.random.default_rng(20260927)
     B = 20000
@@ -792,6 +803,8 @@ def main() -> None:
     ap.add_argument("--edge-gone-ratio", type=float, default=None,
                     help="override NO_EDGE_GONE_RATIO for this run")
     ap.add_argument("--verbose", action="store_true")
+    ap.add_argument("--dump-days", default=None,
+                    help="write per-day net P&L to this JSON, for paired_delta.py")
     args = ap.parse_args()
 
     if args.no_stop is not None:
@@ -804,7 +817,7 @@ def main() -> None:
     print(f"  NO_STOP={C.NO_STOP}  NO_EDGE_GONE_RATIO={C.NO_EDGE_GONE_RATIO}  "
           f"MIN_HOLD_SECS={C.MIN_HOLD_SECS}")
     res = run(args.start, args.end, args.capital, args.verbose)
-    report(res, args.capital)
+    report(res, args.capital, args.dump_days)
 
 
 if __name__ == "__main__":
