@@ -37,18 +37,52 @@ def check(name, cond, detail=""):
 pf_src = open("kalshi_btc_bot/portfolio.py").read()
 po_src = open("kalshi_btc_bot/positions.py").read()
 
-# ── stops must cross, and cancel any rest first ────────────────────────────
-i_urgent = pf_src.find("urgent = any(token in reason")
-i_maker = pf_src.find("if (_C.MAKER_EXIT_ENABLED and not urgent")
-check("the maker branch is gated on `not urgent`", 0 < i_urgent < i_maker,
+# ── EVERY exit reason in the codebase, classified ──────────────────────────
+# This is the check that matters. The first version of this feature used a
+# token BLACKLIST, so resting was the default and any reason it did not name
+# leaked onto the maker path. The 40-day replay caught `no_catastrophe 🛑` —
+# the -65% floor — resting for -$6.38, and `boundary_risk ⚠️` was the same bug
+# waiting to fire. An allowlist makes crossing the default; this test makes
+# sure a NEW exit tier is classified deliberately rather than by accident.
+import re
+import subprocess
+
+reasons = set()
+for f in ("kalshi_btc_bot/positions.py", "kalshi_btc_bot/portfolio.py",
+          "kalshi_btc_bot/app.py"):
+    for m in re.finditer(r'reason=f?"([^"{]*)', open(f).read()):
+        tag = m.group(1).strip().split()
+        if tag:
+            reasons.add(tag[0])
+
+# Exits that LOSE money, or that must be out now, must never rest.
+MUST_CROSS = {"no_catastrophe", "boundary_risk", "misprice_failed",
+              "time_forced_no", "near_zero", "snipe_stop", "time_exit_OTM",
+              "misprice_time"}
+for r in sorted(MUST_CROSS & reasons):
+    check(f"{r:<18} crosses", r not in C.MAKER_EXIT_REASONS,
+          "a losing or must-be-out exit would rest at a limit")
+check("stop_<pct> crosses",
+      not any(x.startswith("stop") for x in C.MAKER_EXIT_REASONS))
+unclassified = reasons - set(C.MAKER_EXIT_REASONS) - MUST_CROSS - {
+    "expired_settled", "snipe", ""}
+check("every exit reason is classified, or crosses by default",
+      all(u not in C.MAKER_EXIT_REASONS for u in unclassified),
+      f"unclassified: {sorted(unclassified)}")
+check("the allowlist has no reason that does not exist in the code",
+      not (set(C.MAKER_EXIT_REASONS) - reasons),
+      f"dead entries: {sorted(set(C.MAKER_EXIT_REASONS) - reasons)}")
+
+i_maker = pf_src.find("if may_rest and _C.PAPER_TRADING")
+i_allow = pf_src.find("may_rest = bool(_C.MAKER_EXIT_ENABLED")
+check("the maker branch is gated on the allowlist", 0 < i_allow < i_maker,
       "a stop could rest instead of crossing")
-for tok in ("stop", "failed", "forced", "time"):
-    check(f"'{tok}' exits classify as urgent", f'"{tok}"' in pf_src[i_urgent:i_urgent + 220])
 check("cancel_maker_rest exists", "def cancel_maker_rest" in pf_src)
+i_urgent = i_allow
 # The cancel lives in sell() itself, not at the call sites: sell() is the only
-# place that executes, so a NEW urgent caller cannot forget it.
+# place that executes, so a NEW crossing caller cannot forget it.
 i_cancel = pf_src.find("self.cancel_maker_rest(ticker)", i_urgent)
-check("an urgent exit cancels the resting order inside sell()",
+check("a crossing exit cancels the resting order inside sell()",
       0 < i_cancel < i_maker, "a stop would compete with our own stale limit")
 check("the cancel happens before any fill path",
       0 < i_cancel < pf_src.find("if _C.PAPER_TRADING:", i_maker))
@@ -180,6 +214,18 @@ check("a stop crosses even with an order resting", out is True and "T" not in s.
 expected = 100.0 + 0.86 * 10 - taker_fee(10, 0.86)
 check("a stop pays the taker fee", abs(s.real_cash - expected) < 1e-9,
       f"cash {s.real_cash} vs {expected}")
+
+# THE REGRESSION. no_catastrophe is the -65% floor and matches none of the old
+# blacklist tokens, so it rested for -$6.38 in the 08-12..09-26 replay.
+s = sellable({"no": [[86.0, "200"]], "yes": []}, rest=0.90)
+out = s.sell("T", 0.86, reason="no_catastrophe 🛑")
+check("no_catastrophe crosses and clears the rest",
+      out is True and "T" not in s.positions,
+      "the -65% floor rested at a limit — this is the replay bug")
+# boundary_risk only ever fires underwater; same class, never fired in-window.
+s = sellable({"no": [[86.0, "200"]], "yes": []}, rest=0.90)
+check("boundary_risk crosses",
+      s.sell("T", 0.86, reason="boundary_risk ⚠️") is True and "T" not in s.positions)
 
 # Killing the flag restores today's behaviour exactly.
 C.MAKER_EXIT_ENABLED = False

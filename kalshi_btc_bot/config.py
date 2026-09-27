@@ -30,6 +30,11 @@ EXIT_RETRY_COOLDOWN         = 10                               # seconds to wait
 # ---------------------------------------------------------------------------
 MAKER_EXIT_ENABLED          = True                             # rest PROFIT exits at a limit; stops always cross  → docs/CONFIG_RATIONALE.md#maker_exit_enabled
 MAKER_EXIT_TICKS_INSIDE     = 1                                # ticks better than the standing bid to rest at
+MAKER_EXIT_REASONS = frozenset({                               # ALLOWLIST: only these may rest. Anything else crosses  → docs/CONFIG_RATIONALE.md#maker_exit_reasons
+    "misprice_captured", "edge_gone", "gamma_lock", "peak_giveback",
+    "scalp_lock", "momentum_locked", "profit_extracted", "snipe_lock",
+    "near_settlement", "mega_profit",
+})
 
 STOP_COOLDOWN_SECS          = 300                              # block re-entry on same ticker for 5 min after stop loss
 EXIT_COOLDOWN_SECS          = 300                              # block re-entry on same ticker after a *profitable* exit.  → docs/CONFIG_RATIONALE.md#exit_cooldown_secs

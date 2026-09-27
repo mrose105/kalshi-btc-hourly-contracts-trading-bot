@@ -1733,3 +1733,66 @@ crossing behaviour exactly.
 improvement that puts us ahead of the queue at a price better than crossing.
 Larger values ask for more and fill less often; the fee saved is the same either
 way, so the extra ticks are pure fill-rate risk with no fee benefit.
+
+## MAKER_EXIT_REASONS
+
+An **allowlist** of the exit reasons permitted to rest. Everything else crosses.
+
+### Why an allowlist and not a token test
+
+The first implementation asked whether `reason` contained any of `stop`, `time`,
+`near_zero`, `failed`, `forced`. That is a blacklist, which makes **resting the
+default**: every exit reason it does not happen to name leaks onto the maker
+path silently.
+
+The 08-12 → 09-26 replay caught it. `no_catastrophe 🛑` — the -65% catastrophe
+floor, the single hardest stop in the ladder — contains none of those tokens, so
+it **rested at a limit**, logged as `no_catastrophe 🛑 (maker)` for -$6.38.
+`boundary_risk ⚠️` was the same latent bug: it fires only when
+`pnl_pct <= BOUNDARY_RISK_MIN_LOSS`, i.e. only ever underwater, and it simply did
+not fire in that window.
+
+Inverted, the failure mode inverts with it. An exit tier nobody classified now
+crosses, which costs one taker fee. The blacklist's failure mode was leaving a
+stop unfilled, which costs the position.
+
+`test_maker_exit.py` scrapes every `reason=` string out of `positions.py`,
+`portfolio.py` and `app.py` and asserts each loss-driven one is absent from the
+allowlist, so a new exit tier cannot leak in unnoticed. It also fails on a dead
+allowlist entry that no longer exists in the code.
+
+### What may rest, and why
+
+`misprice_captured`, `edge_gone`, `gamma_lock`, `peak_giveback`, `scalp_lock`,
+`momentum_locked`, `profit_extracted`, `snipe_lock`, `near_settlement`,
+`mega_profit`. All are profit locks — the position is up and the only question
+is the price we leave at.
+
+`near_settlement 🏆` is on the list deliberately even though it is time-critical:
+it fires on `bid >= BID_EXIT_THRESHOLD`, a near-certain win, so an unfilled rest
+settles at $1 for free. Crossing there pays a fee for something settlement
+would have handed us.
+
+`misprice_time 💰` is a profit capture but is NOT on the list. It fires inside
+`hours < 0.08`, and if a rest goes unfilled in the last five minutes a reversal
+turns a locked profit into zero. Locking it is worth the fee.
+
+### Measured effect
+
+Same window, same config, `MAKER_EXIT_ENABLED` the only difference:
+
+| | cross | rest | delta |
+|---|---|---|---|
+| NET | -$10.89 | -$2.82 | +$8.07 |
+| taker fees | 2.51% of notional | 1.83% | -0.68pp |
+| gross | +$31.74 | +$27.73 | -$4.01 |
+| net win rate/trip | 62.9% | 75.8% | +12.9pp |
+
+Gross falling is expected: an unfilled rest runs to settlement instead
+(`expired_settled`, 35 trades / +$40.14, present only in the maker run), trading
+a slightly worse gross price for a zero fee. The win-rate jump on a flat gross
+win rate is the `ceil()` in the fee — a small win is wiped out entirely by the
+exit fee, and removing it converts scratches into wins.
+
+Still net negative and still not significant (one-sided bootstrap p = 0.537).
+Fees at 1.83% remain larger than gross edge at 1.66% of notional.

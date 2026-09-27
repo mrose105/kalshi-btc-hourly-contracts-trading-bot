@@ -618,14 +618,26 @@ def report(res: dict, capital: float) -> None:
     # separately, so pf.realized_pnl is GROSS. Reporting it as "return" without
     # saying so overstates the result by roughly 2.8% of notional per round
     # trip — which on this strategy is larger than the gross edge itself.
+    # A MAKER FILL PAYS NO FEE. try_maker_fill credits cash at the resting
+    # price and charges nothing, so summing taker_fee over every log row would
+    # invent a fee the replay never paid and hide the entire effect of the
+    # change being measured. Maker sells are tagged "(maker)" by _log_trade.
     fees = 0.0
     notional = 0.0
+    maker_sells = 0
     for r in pf.log:
         try:
             n, px = int(r["count"]), float(r["price"])
         except (KeyError, TypeError, ValueError):
             continue
-        fees += taker_fee(n, px)
+        if r["action"] == "sell" and "(maker)" in (r.get("reason") or ""):
+            maker_sells += 1
+            r["fee"] = 0.0
+        elif r["action"] == "sell" and (r.get("reason") or "") == "expired_settled":
+            r["fee"] = 0.0          # settlement is free on Kalshi
+        else:
+            r["fee"] = taker_fee(n, px)
+        fees += r["fee"]
         if r["action"] == "buy":
             notional += n * px
     net = pf.realized_pnl - fees
@@ -658,6 +670,114 @@ def report(res: dict, capital: float) -> None:
         print(f"{'─'*62}\n  Exit breakdown:")
         for k, (n, p) in sorted(agg.items(), key=lambda x: -x[1][1]):
             print(f"    {k:24s} {n:4d} trades   ${p:+9.2f}   avg ${p/n:+6.2f}")
+    if maker_sells:
+        print(f"  Maker exits (no fee): {maker_sells} of {len(sells)} "
+              f"({maker_sells/len(sells):.0%})")
+    print(f"{'═'*62}")
+    _stats(pf, capital)
+
+
+def _stats(pf: "ReplayPortfolio", capital: float) -> None:
+    """Day-clustered bootstrap and an equity-path Monte Carlo.
+
+    WHY CLUSTERED BY DAY, not by trade. Trades inside one hour share a spot
+    path, a regime read and often a band, so their P&Ls are not independent —
+    an i.i.d. trade bootstrap understates the interval by roughly the square
+    root of the intra-day cluster size and will report significance that is not
+    there. This repo has made that error before; MIN_CLUSTERS = 30 is the bar
+    for quoting an interval at all.
+
+    THE P-VALUE IS ONE-SIDED AGAINST ZERO and is a bootstrap p, not a t-test:
+    the share of resampled universes in which net P&L lands on the wrong side
+    of zero. With ~40 day-clusters its resolution is about 0.025, so read 0.00
+    as "< 0.03", never as "p < 0.001".
+    """
+    import numpy as np
+
+    # Net per round trip: realised P&L minus the fees on BOTH legs. Fees were
+    # stamped onto the log rows in report(); a maker exit carries 0.
+    buys: dict[str, list] = {}
+    trips = []
+    for r in pf.log:
+        if r["action"] == "buy":
+            buys.setdefault(r["ticker"], []).append(r)
+        elif r["action"] == "sell":
+            b = buys.get(r["ticker"]) or None
+            entry_fee = b.pop(0)["fee"] if b else 0.0
+            trips.append({
+                "day": r["t"].date(),
+                "net": (r["pnl"] or 0.0) - entry_fee - r.get("fee", 0.0),
+            })
+    if not trips:
+        return
+
+    days = sorted({t["day"] for t in trips})
+    by_day = {d: sum(t["net"] for t in trips if t["day"] == d) for d in days}
+    vals = np.array([by_day[d] for d in days], dtype=float)
+    total = float(vals.sum())
+
+    print(f"\n{'─'*62}\n  STATISTICS  "
+          f"({len(trips)} round trips over {len(days)} day-clusters)")
+    if len(days) < 30:
+        print(f"  ⚠️  {len(days)} clusters is below the MIN_CLUSTERS=30 bar — "
+              f"interval below is indicative only.")
+
+    rng = np.random.default_rng(20260927)
+    B = 20000
+    draws = rng.choice(vals, size=(B, len(vals)), replace=True).sum(axis=1)
+    lo, hi = np.percentile(draws, [2.5, 97.5])
+    p_one = float((draws <= 0).mean())          # H1: net > 0
+    print(f"  Net P&L:            ${total:+.2f}  "
+          f"({total/capital:+.2%} on ${capital:.0f})")
+    print(f"  Day-clustered 95%:  [${lo:+.2f}, ${hi:+.2f}]  "
+          f"([{lo/capital:+.2%}, {hi/capital:+.2%}])")
+    print(f"  One-sided p (>0):   {p_one:.3f}   "
+          f"{'NOT significant' if p_one > 0.05 else 'significant'}")
+    print(f"  Per day:            ${vals.mean():+.3f} ± {vals.std(ddof=1):.3f}"
+          f"   ({int((vals > 0).sum())}/{len(vals)} days positive)")
+    per = np.array([t["net"] for t in trips])
+    print(f"  Per round trip:     ${per.mean():+.3f}   "
+          f"median ${float(np.median(per)):+.3f}   "
+          f"win rate {(per > 0).mean():.1%}")
+
+    # Equity-path Monte Carlo: same trades, shuffled order. Tells you what
+    # drawdown this edge can produce by sequencing luck alone — the number that
+    # decides whether the account survives to realise the mean.
+    M = 5000
+    idx = rng.permuted(np.tile(np.arange(len(per)), (M, 1)), axis=1)
+    paths = np.cumsum(per[idx], axis=1)
+    peaks = np.maximum.accumulate(paths, axis=1)
+    dd = (peaks - paths).max(axis=1)
+    ruin = float((paths.min(axis=1) <= -capital * 0.10).mean())
+    print(f"  MC max drawdown:    median ${np.median(dd):.2f}   "
+          f"p95 ${np.percentile(dd, 95):.2f}   "
+          f"(on ${capital:.0f}: {np.percentile(dd, 95)/capital:.1%})")
+    print(f"  P(down 10% of capital at some point): {ruin:.1%}")
+
+    # LONGER-HORIZON PROJECTION — read the caveat, it is not optional.
+    #
+    # This scales the DAY-CLUSTERED bootstrap out to a year of trading days. It
+    # answers "what would this sample, repeated, pay?" and nothing else. It is
+    # NOT a forecast, for a specific measured reason: the sample is not
+    # stationary. NO entry prices over this same period got +0.030 MORE
+    # expensive (2.5 SE), so the later days are not draws from the same
+    # distribution as the earlier ones, and a bootstrap cannot see that.
+    #
+    # Quoted as an interval on purpose. If the interval spans zero — which it
+    # has every time this has been run — the point estimate is not a number to
+    # plan around, in either direction.
+    TD = 252
+    ann = draws / len(vals) * TD
+    a_lo, a_hi = np.percentile(ann, [2.5, 97.5])
+    print(f"{'─'*62}\n  PROJECTED TO {TD} TRADING DAYS "
+          f"(scaled from {len(vals)} day-clusters — see caveat in source)")
+    print(f"  Net:                ${vals.mean()*TD:+,.0f}   "
+          f"95% [${a_lo:+,.0f}, ${a_hi:+,.0f}]")
+    print(f"  On ${capital:.0f} capital:   {vals.mean()*TD/capital:+.1%}   "
+          f"95% [{a_lo/capital:+.1%}, {a_hi/capital:+.1%}]")
+    if a_lo < 0 < a_hi:
+        print(f"  ⚠️  The interval SPANS ZERO. This sample does not establish "
+              f"a sign, let alone a rate.")
     print(f"{'═'*62}")
 
 

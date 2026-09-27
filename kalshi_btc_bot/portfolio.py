@@ -1180,14 +1180,33 @@ class Portfolio:
         urgent = any(token in reason for token in (
             "stop", "time", "near_zero", "failed", "forced",
         ))
-        if urgent:
-            # An urgent exit cancels any resting profit limit FIRST, so a stop
-            # never competes with our own stale order for the same contracts.
+        # MAY THIS EXIT REST? An ALLOWLIST, not a token blacklist.
+        #
+        # The first version of this tested `reason` for "stop"/"time"/"failed"/
+        # "forced"/"near_zero" and rested everything else. That is backwards:
+        # a blacklist makes RESTING the default, so every exit reason it does
+        # not happen to name leaks onto the maker path silently. The 40-day
+        # replay caught it — `no_catastrophe 🛑`, the -65% floor and the single
+        # hardest stop in the ladder, contains none of those tokens and RESTED,
+        # for -$6.38. `boundary_risk ⚠️` (fires only when already underwater)
+        # was the same latent bug and simply did not fire in that window.
+        #
+        # An allowlist fails the safe way: an exit reason nobody thought about
+        # crosses, which costs a fee. The blacklist's failure mode was leaving a
+        # stop unfilled, which costs the position.
+        _tag = (reason or "").strip().split()
+        may_rest = bool(_C.MAKER_EXIT_ENABLED and _tag
+                        and _tag[0] in _C.MAKER_EXIT_REASONS)
+
+        if _C.MAKER_EXIT_ENABLED and not may_rest:
+            # Any exit that is about to CROSS cancels a standing limit first, so
+            # it never competes with our own stale order for the same contracts.
             # Done here rather than at the call sites because sell() is the only
-            # place that executes: a new urgent caller (expiry sweep, sync,
-            # watchlist) would otherwise silently skip the cancel.
-            if _C.MAKER_EXIT_ENABLED:
-                self.cancel_maker_rest(ticker)
+            # place that executes: a new caller (expiry sweep, sync, watchlist)
+            # would otherwise silently skip the cancel.
+            self.cancel_maker_rest(ticker)
+
+        if urgent:
             fresh_bid, fresh_ask = self._fresh_quote(ticker, attempts=1)
             fresh_exit = (max(0.0, 1.0 - fresh_ask)
                           if is_no and fresh_ask > 0 else fresh_bid)
@@ -1200,10 +1219,11 @@ class Portfolio:
         # standing bid does neither, and on this strategy the round-trip fee
         # (~2.5% of notional) is larger than the gross edge (~1.6%).
         #
-        # STOPS ALWAYS CROSS, and `urgent` above is exactly that set —
-        # stop_35%, stop_65%, misprice_failed, time_forced_no. On a stop the
-        # point is to be out: an unfilled resting order leaves the position
-        # live in precisely the case that motivated exiting it.
+        # STOPS ALWAYS CROSS — see the MAKER_EXIT_REASONS allowlist above. On a
+        # stop the point is to be out: an unfilled resting order leaves the
+        # position live in precisely the case that motivated exiting it. That
+        # covers stop_*, no_catastrophe, boundary_risk, misprice_failed,
+        # time_forced_no, snipe_stop, time_exit_OTM and near_zero.
         #
         # THERE IS NO TIMEOUT, on purpose. If a rested profit exit never fills,
         # the position simply stays open and the ladder keeps running over it —
@@ -1213,7 +1233,7 @@ class Portfolio:
         # measurement of "rest T seconds then cross" was WORSE than crossing
         # immediately at every T (-$8.69 at 60s over 71 exits), because the
         # price drifts while you wait and you pay the fee anyway.
-        if (_C.MAKER_EXIT_ENABLED and not urgent and _C.PAPER_TRADING):
+        if may_rest and _C.PAPER_TRADING:
             tick = _C.MAKER_EXIT_TICKS_INSIDE / 100.0
             rest_px = round(bid + tick, 2)
             if 0.0 < rest_px < 1.0:

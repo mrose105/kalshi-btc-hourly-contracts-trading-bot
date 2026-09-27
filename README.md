@@ -268,7 +268,7 @@ pip install -r requirements.txt
 python3 kalshi_btc_backtest.py --days 60
 
 # Tests
-for t in test_*.py; do python3 "$t"; done     # 30 files
+for t in test_*.py; do python3 "$t"; done     # 31 files
 
 # Live / paper — THE NORMAL WAY TO RUN IT
 cp .env.example .env    # fill in KALSHI_API_KEY_ID, KALSHI_PRIVATE_KEY_PATH
