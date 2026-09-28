@@ -1846,3 +1846,74 @@ RANGING -$11.87 (118 trips, 38 clusters, p=0.558) vs REVERTING +$9.05 (76 trips,
 "RANGING is the only positive regime" finding, but at p=0.204 that weakens
 confidence in it rather than replacing it. TRENDING is untouched — the gate
 excludes it, so this sample contains none.
+
+## TIME_FORCED_NO_HOURS
+
+Stays at `0.03` (1.8 minutes). Disabling it looks like a large win and does not
+survive inspection.
+
+### The headline
+
+Same window, same config, only this threshold varied:
+
+| | NET | on capital | win rate | fees |
+|---|---|---|---|---|
+| 0.03 (current) | -$2.82 | -0.56% | 76.3% | 1.83% of notional |
+| 0.015 | -$2.82 | -0.56% | 76.3% | 1.83% |
+| disabled (<=0) | **+$14.21** | **+2.84%** | **85.9%** | **1.54%** |
+
+Disabling it flips the strategy positive. Paired over 39 days the delta is
++$17.13 (+3.43% on capital).
+
+### Why it is not shipped anyway
+
+**One day is the entire effect.** Median day delta is +$0.020. The three best
+days are +$31.44 and the other 36 are **-$14.31** — negative. 2026-09-15 alone is
++$17.46, and 09-15 was already identified as `time_forced_no`'s worst day
+(-$13.63 over 4 trades). This is one bad day recovered, not an edge. Contrast
+MAKER_EXIT_ENABLED, where the median day was +$0.380 and the trimmed mean was
+*double* the raw total; that is what a real effect looks like from this angle.
+
+**Sign test 20/30 days, p=0.0987.** Weaker than maker exits (28/38, p=0.0051)
+despite a larger dollar figure. Bootstrap on the sum: p=0.57, 95%
+[-$38.86, +$76.77].
+
+**Risk goes up materially.** Removing an exit means full binary settlement
+exposure:
+
+| | force_dump | hold_to_settle |
+|---|---|---|
+| per-day SD | 4.437 | 5.589 |
+| MC drawdown p95 | $47.30 (9.5%) | $57.89 (11.6%) |
+| P(down 10% of capital) | 0.3% | 1.4% |
+
+A 4.7x increase in the chance of a 10% drawdown, to buy an effect that is one
+day wide.
+
+### The mechanism is real even though the result is not
+
+A PREDICTION MADE AND MISSED, recorded because the reasoning was wrong in a way
+worth keeping. The expectation was that disabling the rule would be WORSE: a NO
+position down at the buzzer is one whose NO price fell, so YES is winning, so the
+band likely contains spot, so it settles at $0 and salvaging the bid must beat
+holding.
+
+The win rate moving 76.3% -> 85.9% falsifies that. Those positions recovered more
+often than the buzzer bid implied. Two things the argument missed: the final 1.8
+minutes is a thin, wide book, so the "salvage" sells at a distressed discount;
+and it pays a taker fee to do so, where settlement is free. Fees fall 1.83% ->
+1.54% of notional when the rule is off.
+
+So the direction of the mechanism is sound and survives this sample being
+inadequate. It is worth re-testing on more data rather than dismissing. What it
+does not support is a config change on 39 days and one decisive day.
+
+Also note 0.015 is indistinguishable from 0.03: this is not a threshold to tune,
+it is a rule that either exists or does not.
+
+### Not coupled to the `fresh` boundary
+
+`positions.py` has a separate `hours >= 0.03` inside the `fresh` test that gates
+MIN_HOLD. It means "not in the final scramble", a different question from when to
+dump, and is deliberately left hardcoded so sweeping this constant does not move
+MIN_HOLD's boundary as a side effect.
