@@ -835,6 +835,8 @@ def main() -> None:
                     help="override NO_STOP for this run")
     ap.add_argument("--edge-gone-ratio", type=float, default=None,
                     help="override NO_EDGE_GONE_RATIO for this run")
+    ap.add_argument("--time-forced-hours", type=float, default=None,
+                    help="override TIME_FORCED_NO_HOURS; <=0 holds to settlement")
     ap.add_argument("--verbose", action="store_true")
     ap.add_argument("--dump-days", default=None,
                     help="write per-day net P&L to this JSON, for paired_delta.py")
@@ -844,11 +846,14 @@ def main() -> None:
         C.NO_STOP = args.no_stop
     if args.edge_gone_ratio is not None:
         C.NO_EDGE_GONE_RATIO = args.edge_gone_ratio
+    if args.time_forced_hours is not None:
+        C.TIME_FORCED_NO_HOURS = args.time_forced_hours
 
     print(f"\n  🔁 EXIT-LADDER REPLAY  {args.start} -> {args.end}  "
           f"${args.capital:.0f}")
     print(f"  NO_STOP={C.NO_STOP}  NO_EDGE_GONE_RATIO={C.NO_EDGE_GONE_RATIO}  "
-          f"MIN_HOLD_SECS={C.MIN_HOLD_SECS}")
+          f"MIN_HOLD_SECS={C.MIN_HOLD_SECS}  "
+          f"TIME_FORCED_NO_HOURS={C.TIME_FORCED_NO_HOURS}")
     res = run(args.start, args.end, args.capital, args.verbose)
     report(res, args.capital, args.dump_days)
 

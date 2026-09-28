@@ -126,6 +126,7 @@ NO_PROFIT_CAPTURE           = 0.80                             # 80% gain → mi
 NO_TIME_PROFIT              = 0.40                             # 40% gain + near expiry → misprice_time
 NO_STOP                     = 0.40                             # REVERTED to 0.40 — the tightening rested on biased settlement  → docs/CONFIG_RATIONALE.md#no_stop
 NO_STOP_CONFIRM_SECS        = 90                               # arm the stop, fire 90s later — sell the trade, not the spike  → docs/CONFIG_RATIONALE.md#no_stop_confirm_secs
+TIME_FORCED_NO_HOURS        = 0.03                             # dump a NO position this close to expiry; <=0 holds to settlement instead  → docs/CONFIG_RATIONALE.md#time_forced_no_hours
 NO_EDGE_GONE_RATIO          = 1.05                             # overpricing ratio drops here → edge_gone
 NO_EDGE_GONE_MIN_GAIN       = 0.0                              # REVERTED — gating it cost $52  → docs/CONFIG_RATIONALE.md#no_edge_gone_min_gain
 

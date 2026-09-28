@@ -466,7 +466,12 @@ class PositionManager:
                     self.portfolio.sell(ticker, no_bid_px,
                                         reason="misprice_failed ❌")
                     continue
-                if hours < 0.03:
+                # FORCED EXIT NEAR EXPIRY. Threshold is config so it can be
+                # swept; a value <= 0 disables it and lets the position settle.
+                # NOT shared with the `hours >= 0.03` in the `fresh` test above,
+                # which means something else ("not in the final scramble") and
+                # stays where it is.
+                if hours < _C.TIME_FORCED_NO_HOURS:
                     self.portfolio.sell(ticker, no_bid_px, reason="time_forced_no")
                     continue
                 continue
