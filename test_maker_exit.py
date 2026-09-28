@@ -105,6 +105,20 @@ body = pf_src[i_tmf:i_end]
 check("try_maker_fill charges NO taker fee", "taker_fee" not in body,
       "a maker fill that pays the taker fee defeats the change")
 check("it credits cash at the resting price", "self.real_cash += px * count" in body)
+# A maker fill CLOSED a position, so it must reach the TRADE LOG panel like every
+# other exit. log_event goes to RECENT EVENTS, a short rolling buffer, so logging
+# the fill as an event made it vanish from where exits are read while its buy
+# stayed visible. Caught on the first real live maker exit, 2026-09-28.
+check("a maker fill logs to TRADE LOG, not RECENT EVENTS",
+      "live_view.log_trade(" in body,
+      "the completed exit would not appear in the trade panel")
+check("it still writes the CSV row", 'self._log_trade("sell"' in body)
+# The REST itself is not a trade and correctly stays an event.
+i_rest = pf_src.find("if may_rest and _C.PAPER_TRADING")
+check("the resting notice stays an event",
+      "log_event" in pf_src[i_rest:i_rest + 900]
+      and "log_trade" not in pf_src[i_rest:i_rest + 900],
+      "resting has not sold anything yet")
 check("it retires the cost basis", "self.real_port" in body)
 
 # ── behavioural: the conservative fill rule ────────────────────────────────

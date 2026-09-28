@@ -545,9 +545,21 @@ class Portfolio:
         reason = f"{rest['reason'].strip()} (maker)"
         self._log_trade("sell", ticker, "no" if is_no else "yes", count, px,
                         pnl=pnl, peak_pnl_pct=peak_pct, reason=reason)
-        live_view.log_event(
-            f"📤 SELL ✅ [{reason:22}] {ticker[-18:]} x{count} @ ${px:.3f} "
-            f"pnl=${pnl:+.2f} — MAKER, no exit fee")
+        # log_trade, NOT log_event. They feed different panels: log_trade goes to
+        # TRADE LOG, log_event to RECENT EVENTS, which is a short rolling buffer.
+        # This closed a position, so it belongs with every other exit — logging
+        # it as an event made a maker fill vanish from the panel where you look
+        # for exits, while its buy stayed there. Caught live on the FIRST real
+        # maker exit, 2026-09-28 KXBTC-26SEP2816-B83450 (14 @ 0.71 -> 0.85).
+        # trades.csv was always correct; this was observability only.
+        if live_view.ENABLED:
+            live_view.log_trade(
+                f"📤 SELL ✅ [{reason.strip():18}] {ticker[-18:]} "
+                f"x{count} @ ${px:.3f} pnl=${pnl:+.2f} — MAKER, no fee")
+        else:
+            mode = "[PAPER] " if _C.PAPER_TRADING else ""
+            print(f"  📤 {mode}SELL ✅ [{reason:22}] {ticker[-22:]} "
+                  f"x{count} @ ${px:.4f} pnl=${pnl:+.4f} — MAKER, no fee")
         live_view.drop_position(ticker)
         return True
 
