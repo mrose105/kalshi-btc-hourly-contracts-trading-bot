@@ -1917,3 +1917,58 @@ it is a rule that either exists or does not.
 MIN_HOLD. It means "not in the final scramble", a different question from when to
 dump, and is deliberately left hardcoded so sweeping this constant does not move
 MIN_HOLD's boundary as a side effect.
+
+## BOUNDARY_NO_VALIDATE_BOOK — measured drop rate
+
+Measured 2026-09-28 with `book_drop_rate.py` over 09-10..09-26, replaying
+app.py's validation block against the recorded order book. 896 candidate checks,
+230 distinct contracts.
+
+    DROPPED            577 / 896   (64.4% of checked)
+    survived           319 / 896   (35.6%)
+    reason             both=455   net_edge=118   ratio=4
+
+    distinct contracts ever proposed          230
+                       ever survived the book  99  (43%)
+                       killed outright        131  (57%)
+
+**57% of distinct opportunities are phantom.** 13.5 contracts proposed per day
+collapse to 5.8 real ones, which reconciles with the replay's 4.5 entries/day
+once MAX_POSITIONS and cooldowns take their cut.
+
+### The bias is one-directional, as designed for
+
+    LADDER BID minus BOOK BID
+      mean +0.0275   median +0.0200   p90 +0.0700   max +0.1900
+      ladder ABOVE the book  68.0%
+      agreed exactly         25.4%
+      ladder BELOW            6.6%
+      among DROPPED candidates: mean +0.0436, median +0.0400
+
+This is the adversarial selection app.py:250 warns about, quantified.
+`overprice_r = yes_bid / true_prob`, so a stale-high bid inflates the ratio on
+exactly the contracts that then fail at buy time. Dropped candidates carry a
+4.4c mean gap against 2.75c overall: the worse the staleness, the more likely a
+contract is selected AND the more likely it is then killed. Ranking without this
+gate is ranking by which quote is most stale.
+
+### net_edge is the binding gate, not the ratio
+
+`ratio` alone failed 4 times out of 577. `BOUNDARY_NO_MIN_NET_EDGE` does
+essentially all the rejecting. Tune that one if the entry rate ever needs
+changing; `BOUNDARY_NO_OVERPRICING_MIN` is nearly inert at the validation step.
+
+### The live log is accurate — an earlier claim here was wrong
+
+app.py only prints `📕 N candidate(s) dropped on the book` when
+`_dropped and not _checked`, so it looked like partial drops would be silent. In
+practice there is ~1 candidate per scan (896 checks across 885 scans), and the
+split is 566 all-dropped against **1** partial. The dashboard line reports
+essentially every scan that lost a candidate.
+
+### Not a defect
+
+Nothing here is a bug to fix. The gate is measuring how much of the advertised
+ladder is real, and filling against depth that is not there is what produced the
+pre-gate YES book. The finding is that the true opportunity set is about half
+what the ladder shows.
