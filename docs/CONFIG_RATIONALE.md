@@ -1972,3 +1972,61 @@ Nothing here is a bug to fix. The gate is measuring how much of the advertised
 ladder is real, and filling against depth that is not there is what produced the
 pre-gate YES book. The finding is that the true opportunity set is about half
 what the ladder shows.
+
+## Why the wing keeps getting declined — measured 2026-10-02
+
+`wing_decline_rate.py` over 09-10..09-26, attributing each decline to the first
+gate in `Portfolio.buy` that refuses. 885 ticks where a BOUNDARY_NO candidate
+existed.
+
+    no occupied band on the ladder   202  (22.8%)   -> no wing possible
+
+    of the 683 attempts that FOUND a band:
+      depth  (BUY no depth)          282  (41.3%)
+      edge   (true - ask < MIN_EDGE)  91  (13.3%)
+      PASS   (would buy)             310  (45.4%)
+
+    distinct wing contracts: 183 seen, 76 ever buyable (42%)
+
+### Depth is the main cause, but it is a 2.4c miss, not missing liquidity
+
+    quoted YES ask            $0.327
+    NO bid NEEDED             $0.673   (= 1 - ask)
+    best NO bid PRESENT       $0.649   median $0.650   max $0.810
+    -> effective YES cost     $0.351   against a $0.327 limit
+    book-implied minus ladder ask:  mean +0.024, median +0.020
+    declines with an EMPTY NO book: 1 of 282 (0%)
+
+Buying YES matches resting NO bids at (1 - no_price), so a $0.327 ask needs
+$0.673 resting. The book holds $0.649 — two or three ticks short. This is the
+same one-directional ladder staleness `book_drop_rate.py` measured on the NO leg,
+landing on the wing.
+
+### Nothing to fix: the declines are protective
+
+Set the 2.4c gap against what the wing is worth (WING_ENABLED above, 949
+observations across 187 expiries):
+
+    $0-100 band   implied 0.259   realized 0.263   gross +0.005   NET -0.014
+    clustered by expiry: -0.0276/$1, 95% CI [-0.0526, -0.0006]
+
+Gross edge is +0.5c and net after fees is -1.4c. Filling a depth-declined wing
+means paying 2.4c above the quote on that, taking roughly -1.4c to -3.8c per
+contract. Every depth decline is a trade we should not want at the price the book
+actually offers. Do NOT widen the limit, relax MAX_SPREAD, or pay up to raise the
+wing fill rate.
+
+### A WRONG DIAGNOSIS THIS REPLACES, and the log line that caused it
+
+On 2026-09-26 wing declines were blamed on a hollow NO book — "resting bids only
+at 1-3c, effective YES cost 97-99c against a 0.34-0.42 limit". That is wrong by
+an order of magnitude. The real best bid averages $0.649 and only 1 decline in
+282 had an empty book.
+
+The error came from the diagnostic itself. `buy()` printed
+`no_levels={no_levels[:3]}`, and those levels are sorted ASCENDING by price, so
+the first three are the WORST bids on the book — typically 1-5c. A real book
+reads `first3=[[2.0,'80.00'],[4.0,'80.00'],[5.0,'100.00']]` while its best bid
+sits at the END at 79c. `_walk_book` walks best-price-first and was always
+finding the real level; only the log lied. It now prints the best bid, the
+implied YES cost, the limit and the level count.

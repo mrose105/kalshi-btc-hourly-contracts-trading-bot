@@ -796,8 +796,30 @@ class Portfolio:
                     no_levels, count, transform=lambda p: 100 - p,
                     limit_price_c=limit * 100)
                 if filled <= 0:
+                    # Report the BEST bid and the arithmetic, not no_levels[:3].
+                    #
+                    # These levels are sorted ASCENDING by price, so the first
+                    # three are the WORST bids on the book — typically 1-5c.
+                    # _walk_book walks best-price-first and was always finding
+                    # the real level, but the diagnostic showed the bottom of
+                    # the book and read as "the NO side is hollow". That cost a
+                    # wrong root-cause call on 2026-09-26 (wing declines blamed
+                    # on absent depth at an effective 97-99c, when the true best
+                    # bid was ~66c and the miss was ~2c).
+                    _best = 0.0
+                    for _l in no_levels:
+                        try:
+                            _best = max(_best, float(
+                                _l[0] if isinstance(_l, (list, tuple))
+                                else _l.get("price")))
+                        except Exception:
+                            pass
+                    _eff = (1.0 - _best / 100.0) if _best > 0 else None
+                    _s = (f"best_no=${_best/100:.2f} -> yes=${_eff:.2f}"
+                          if _eff is not None else "EMPTY book")
                     print(f"  ⚠️  BUY no depth: {ticker[-22:]} "
-                          f"wanted={count} no_levels={no_levels[:3]}")
+                          f"wanted={count} limit=${limit:.2f} {_s} "
+                          f"({len(no_levels)} levels)")
                     return False
                 count = filled
                 ask   = fill_price
