@@ -2073,3 +2073,42 @@ replay, maker exits on), taking the full 8.8x turns a -$2.82 result into about
 
 Capacity is therefore ready and not the blocker. Raise `MAX_TRADE_PCT` only once
 net is reliably positive — the depth will still be there.
+
+## The number to watch: maker share, break-even ~65%
+
+Noted 2026-10-02, 8 live round trips after maker exits shipped.
+
+The 43-day A/B gives two anchor points for the round-trip fee rate: 2.51% of
+notional at 0% maker fills, 1.83% at the 52% the replay modelled. Against a
+measured gross edge of 1.66% of notional:
+
+    maker share     fee rate    vs gross
+         0%           2.51%      +0.85pp
+        52%           1.83%      +0.17pp   <- replay -> net -0.56%
+        65%           1.66%       0.00pp   <- BREAK-EVEN
+        88%           1.36%      -0.30pp   <- live so far
+       100%           1.20%      -0.46pp
+
+**Live is filling at 88% (7 of 8) against the replay's 52%.** That is the
+deliberately conservative fill test in `try_maker_fill` behaving as predicted: it
+only fills when the standing bid REACHES our price, while a real resting order is
+also hit by takers crossing the spread without top-of-book printing there. Paper
+was always expected to understate this.
+
+### Why maker share and not P&L
+
+Maker share is a near-deterministic mechanism with one observation per trade, so
+it converges fast: 7/8 is 88% +/- 11.5pp (1 SE) and its interval's lower edge sits
+ON 65%, which is suggestive and not established. At ~54 round trips (~12 days at
+4.5/day) the interval tightens to roughly [79%, 97%] and clears break-even
+cleanly.
+
+P&L over the same 8 trades says nothing: 8 wins in 8 is a 10.9% event at the
+measured 76% win rate, and +$4.55 is +0.77 SD against an expectation of
+-$0.12 +/- $6.04. Establishing +$0.569/trip directly would need ~54 trips too, but
+through a fat-tailed payoff rather than a binomial — maker share gets there on
+the same sample with far less variance.
+
+**Falsifiable:** if maker share settles below 65% over the next ~50 round trips,
+the replay's -0.56% stands and nothing has changed. If it holds above, net is
+positive for a reason that has nothing to do with forecasting.
