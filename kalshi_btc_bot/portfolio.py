@@ -815,11 +815,19 @@ class Portfolio:
                         except Exception:
                             pass
                     _eff = (1.0 - _best / 100.0) if _best > 0 else None
-                    _s = (f"best_no=${_best/100:.2f} -> yes=${_eff:.2f}"
-                          if _eff is not None else "EMPTY book")
-                    print(f"  ⚠️  BUY no depth: {ticker[-22:]} "
-                          f"wanted={count} limit=${limit:.2f} {_s} "
-                          f"({len(no_levels)} levels)")
+                    if _eff is None:
+                        print(f"  ⚠️  BUY no book: {ticker[-22:]} "
+                              f"wanted={count} — nothing resting at all")
+                    else:
+                        # "no depth" is the wrong words and sent the 2026-09-26
+                        # wing diagnosis down the wrong path. A refusal here is
+                        # almost never absent size: the measured case is 64
+                        # levels with hundreds of contracts resting 2-3c above
+                        # our limit. Say which of the two it actually is.
+                        print(f"  ⚠️  BUY limit too low: {ticker[-22:]} "
+                              f"wanted={count} limit=${limit:.2f} but best "
+                              f"offer is ${_eff:.2f} (short {_eff - limit:+.2f}, "
+                              f"{len(no_levels)} levels resting)")
                     return False
                 count = filled
                 ask   = fill_price
