@@ -1083,8 +1083,27 @@ class Portfolio:
                     yes_levels, count, transform=lambda p: 100 - p,
                     limit_price_c=no_cost * 100)
                 if filled <= 0:
-                    self._log_reject(ticker, f"no book depth for NO at <=${no_cost:.2f} "
-                                             f"(wanted {count}, yes_levels={yes_levels[:3]})")
+                    # Same trap as the YES side: yes_levels is sorted ASCENDING
+                    # by price, so [:3] shows the WORST bids and reads as an
+                    # empty book. Report the best bid and the shortfall instead.
+                    _b = 0.0
+                    for _l in yes_levels:
+                        try:
+                            _b = max(_b, float(
+                                _l[0] if isinstance(_l, (list, tuple))
+                                else _l.get("price")))
+                        except Exception:
+                            pass
+                    if _b <= 0:
+                        self._log_reject(ticker, f"no YES book at all "
+                                                 f"(wanted {count} NO)")
+                    else:
+                        _eff = 1.0 - _b / 100.0
+                        self._log_reject(
+                            ticker,
+                            f"NO limit too low: want <=${no_cost:.2f} but best "
+                            f"is ${_eff:.2f} (short {_eff - no_cost:+.2f}, "
+                            f"{len(yes_levels)} levels, wanted {count})")
                     return False
                 count   = filled
                 no_cost = fill_price
