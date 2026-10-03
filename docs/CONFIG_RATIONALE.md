@@ -2030,3 +2030,46 @@ reads `first3=[[2.0,'80.00'],[4.0,'80.00'],[5.0,'100.00']]` while its best bid
 sits at the END at 79c. `_walk_book` walks best-price-first and was always
 finding the real level; only the log lied. It now prints the best bid, the
 implied YES cost, the limit and the level count.
+
+## Entry capacity on the current configuration — measured 2026-10-02
+
+`entry_capacity.py` over 09-10..09-26. For every BOUNDARY_NO candidate whose
+price survives book validation, walks the recorded book exactly as `buy_no` does
+and finds the largest size that fills COMPLETELY at our own limit. One sample per
+contract per minute, so repeated 2s ticks cannot make a few moments look like
+depth. 130 priced-good moments.
+
+    fills at least 1 contract      127  (97.7%)
+    fills  10 fully                116  (89.2%)
+    fills  50 fully                108  (83.1%)
+    fills 100 fully                 95  (73.1%)
+    fills 250 fully                 46  (35.4%)
+    fills 500 fully                 10  ( 7.7%)
+
+    largest FULL fill at our limit:  median 100   mean 151   p75 250
+      as notional:                   median $84   mean $122  p75 $198
+
+Independently reproduces the earlier ~100-contract / ~$85-per-position capacity
+figure by a different method.
+
+### Depth is not the binding constraint — MAX_TRADE_PCT is
+
+Live trades since 09-20 average **8.1 contracts, $5.82 notional**, pinned near
+$9.5 by `MAX_TRADE_PCT = 0.025` and `KELLY_CAP = 0.025` on $500. Against a median
+$84 of available depth that is about **11% utilisation, roughly 8.8x headroom**.
+
+### Why that headroom must stay unused for now
+
+The round-trip fee rate is flat in size — the `ceil()` only amortises slightly:
+
+    N=8    2.56%      N=100   2.50%
+    N=12   2.56%      N=250   2.49%
+    N=50   2.51%      N=500   2.49%
+
+So scaling multiplies gross and fees alike and NET scales roughly linearly,
+keeping its sign. At the current measured net of -0.56% of capital (43-day
+replay, maker exits on), taking the full 8.8x turns a -$2.82 result into about
+**-$24.82** over the same window.
+
+Capacity is therefore ready and not the blocker. Raise `MAX_TRADE_PCT` only once
+net is reliably positive — the depth will still be there.
