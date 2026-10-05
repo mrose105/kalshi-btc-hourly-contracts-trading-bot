@@ -64,6 +64,10 @@ for label, inst in (("default (no env var)", None), ("explicit BTC", "BTC")):
 # ── 2. ANOTHER INSTRUMENT IS ISOLATED ───────────────────────────────────────
 btc_dir, btc_log = paths_for("BTC")
 spx_dir, spx_log = paths_for("SPX")
+ndx_dir, ndx_log = paths_for("NDX")
+check("NDX is isolated from BTC", ndx_dir != btc_dir and ndx_log != btc_log)
+check("NDX is isolated from SPX", ndx_dir != spx_dir and ndx_log != spx_log,
+      "two index instruments would overwrite each other")
 check("SPX recordings land somewhere else", spx_dir != btc_dir, f"both {spx_dir}")
 check("SPX trade log is a different file", spx_log != btc_log, f"both {spx_log}")
 check("SPX is UNDER recordings/, not beside it",

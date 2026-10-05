@@ -12,6 +12,7 @@ Select with the KALSHI_INSTRUMENT env var:
 
     KALSHI_INSTRUMENT=BTC   (default — byte-identical to pre-instrument behavior)
     KALSHI_INSTRUMENT=SPX
+    KALSHI_INSTRUMENT=NDX
 
 Adding an instrument means measuring its facts, not guessing them. Each
 profile below carries its own derivation inline — what was measured, over what
@@ -166,7 +167,64 @@ SPX = Instrument(
     boundary_risk_dist=1.5,           # BTC 15
 )
 
-_PROFILES = {"BTC": BTC, "SPX": SPX}
+
+NDX = Instrument(
+    name="NDX",
+    # KXNASDAQ100U — hourly "Nasdaq-100 above/below", `greater_or_equal`
+    #   digitals on a 10-point strike ladder. The deepest book of the three by a
+    #   wide margin: 296,468 volume across 1,000 open markets on 2026-10-05,
+    #   590 of them two-sided, against BTC's 58,499 across 318 with only 37
+    #   two-sided. In the band BOUNDARY_NO buys (YES ask $0.10-$0.35) it rested
+    #   $33,200 at top of book against BTC's $52.
+    #
+    #   THE DEPTH IS NOT FREE. In that same band its spread ran 5c against BTC's
+    #   1c, costing 2.87% of NO notional to cross against BTC's 0.70%. That is
+    #   almost certainly causal rather than coincidental — makers rest 33,000
+    #   contracts because they are paid 5c to. Whether an edge survives it is
+    #   unknown and unknowable until there are recordings: the 1.66% gross edge
+    #   this repo quotes is BTC-measured and does not transfer.
+    #
+    # No daily RANGE series is paired here. KXNASDAQ100 ("Nasdaq range") exists
+    # but traded 790 contracts across 60 markets with 4c spreads, which
+    # MIN_VOLUME would filter out anyway.
+    series=("KXNASDAQ100U",),
+    # PROVISIONAL, same standing as SPX's — derived offline from Yahoo bars
+    # rather than from the bot's own tick EWMA, so these are the right order of
+    # magnitude rather than a matched measurement.
+    #
+    # From 4,653 contiguous 5-minute ^NDX bars over the 60 days to 2026-10-05,
+    # rolling 1h realized vol: p1=0.000813, p25=0.001668, p50=0.002419,
+    # p95=0.005844, p99=0.007898, max=0.010358.
+    #
+    # Do NOT inherit SPX's cone. NDX's p25 (0.001668) sits above SPX's p50
+    # (0.001513), so SPX's 0.004 HIGH boundary would class a third of ordinary
+    # NDX hours as a high-vol regime.
+    vol_h_floor=0.0006,          # below the observed p1
+    vol_h_cap=0.021,             # ~2x the worst observed hour, for a crisis
+    vol_regime_low_h=0.00167,    # measured p25
+    vol_regime_high_h=0.00584,   # measured p95
+    market_hours=True,
+    # SPX's values x 6.36, the ratio of 1h sigma IN POINTS measured on the same
+    # 60-day window (NDX 75.1 vs SPX 11.8). Scaling from SPX rather than BTC
+    # because SPX's constants are themselves already a calibrated index profile,
+    # and both sigmas here come from one matched measurement.
+    #
+    # Note these are not multiples of the 10-point strike grid, deliberately:
+    # otm_distance measures spot-to-strike and spot is continuous, so the grid
+    # limits which strikes EXIST, not what distance is measurable.
+    min_range_boundary_buffer=22.0,   # SPX 3.5
+    strike_cluster_dist=83.0,         # SPX 13.0
+    max_otm_b=83.0,                   # SPX 13.0
+    max_otm_t=54.0,                   # SPX 8.5
+    no_dist_min=-165.0,               # SPX -26.0
+    no_dist_max=54.0,                 # SPX 8.5
+    boundary_no_otm_min=-134.0,       # SPX -21.0
+    boundary_no_otm_max=-5.7,         # SPX -0.9
+    time_exit_near_dist=9.5,          # SPX 1.5
+    boundary_risk_dist=9.5,           # SPX 1.5
+)
+
+_PROFILES = {"BTC": BTC, "SPX": SPX, "NDX": NDX}
 
 
 def active() -> Instrument:
@@ -195,5 +253,8 @@ def make_feed():
     if ACTIVE.name == "SPX":
         from .spx_feed import SPXFeed
         return SPXFeed()
+    if ACTIVE.name == "NDX":
+        from .spx_feed import NDXFeed
+        return NDXFeed()
     from .feed import BTCFeed
     return BTCFeed()

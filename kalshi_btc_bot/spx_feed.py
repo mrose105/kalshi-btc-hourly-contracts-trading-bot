@@ -37,8 +37,9 @@ from .feed import BAR_SECONDS, SLOW_BARS, BTCFeed
 
 # Yahoo rejects the default urllib agent.
 _UA = "Mozilla/5.0"
-_QUOTE_URL = ("https://query1.finance.yahoo.com/v8/finance/chart/"
-              "%5EGSPC?range=1d&interval=1m")
+_QUOTE_URL_FMT = ("https://query1.finance.yahoo.com/v8/finance/chart/"
+                  "{sym}?range=1d&interval=1m")
+_QUOTE_URL = _QUOTE_URL_FMT.format(sym="%5EGSPC")   # back-compat alias
 
 # A quote older than this means the session is closed or the feed has stalled.
 # Observed lag during market hours was 1.1-3.3s across 8 polls; 90s is loose
@@ -61,14 +62,23 @@ class SPXFeed(BTCFeed):
     already skips pairs that span the resulting hole.
     """
 
+    # Symbol lives on the class so another cash index — same exchange hours,
+    # same Yahoo endpoint, same staleness behaviour — is a subclass rather than
+    # a copy of this module. YF_SYMBOL is URL-encoded; BOOTSTRAP_SYMBOL is the
+    # plain ticker yfinance wants.
+    YF_SYMBOL = "%5EGSPC"
+    BOOTSTRAP_SYMBOL = "^GSPC"
+
     def __init__(self):
         super().__init__()
         self.last_quote_age: float | None = None
         self.session_open: bool = False
+        self._quote_url = _QUOTE_URL_FMT.format(sym=self.YF_SYMBOL)
 
     def fetch(self) -> float:
         try:
-            req = urllib.request.Request(_QUOTE_URL, headers={"User-Agent": _UA})
+            req = urllib.request.Request(self._quote_url,
+                                         headers={"User-Agent": _UA})
             with urllib.request.urlopen(req, timeout=5) as resp:
                 meta = json.load(resp)["chart"]["result"][0]["meta"]
             price = float(meta["regularMarketPrice"])
@@ -100,7 +110,7 @@ class SPXFeed(BTCFeed):
         return price
 
     def bootstrap_history(self, hours: int = 24) -> int:
-        """Populate bars_5min with ^GSPC 5-min closes.
+        """Populate bars_5min with this index's 5-min closes.
 
         `hours` is TRADING hours here, not wall-clock hours, which is the whole
         difference from the BTC path. BTC trades 24/7 so 24 wall-clock hours is
@@ -123,7 +133,8 @@ class SPXFeed(BTCFeed):
             days = max(7, int(sessions * 1.6) + 3)
             end = datetime.datetime.now(datetime.timezone.utc)
             start = end - datetime.timedelta(days=days)
-            df = yf.download("^GSPC", start=start, end=end, interval="5m",
+            df = yf.download(self.BOOTSTRAP_SYMBOL, start=start, end=end,
+                             interval="5m",
                              progress=False, auto_adjust=False)
             if df is None or df.empty:
                 return 0
@@ -157,3 +168,23 @@ class SPXFeed(BTCFeed):
         except Exception as e:
             print(f"  ⚠️  ^GSPC 5-min bar bootstrap failed: {e}")
             return 0
+
+
+class NDXFeed(SPXFeed):
+    """^NDX spot for the KXNASDAQ100U ladder.
+
+    Everything that matters — the Yahoo v8 chart endpoint, the staleness rule
+    that keeps closed-session quotes out of the vol history, the 5-minute bar
+    aggregation — is identical to SPX because it is the same kind of
+    instrument: a cash index on the same exchange calendar, settled against the
+    index itself rather than a future. Only the symbol differs.
+
+    NOT interchangeable with SPX in sizing, though. Measured over 4,653
+    contiguous 5-minute bars (60 days to 2026-10-05), NDX's rolling 1h realized
+    vol runs p50=0.002419 against SPX's 0.001513 — 1.6x in relative terms, and
+    6.36x in POINTS (75.1 vs 11.8) because the index sits near 31,000 against
+    7,770. Distance constants have to come from that, not from the SPX profile.
+    """
+
+    YF_SYMBOL = "%5ENDX"
+    BOOTSTRAP_SYMBOL = "^NDX"

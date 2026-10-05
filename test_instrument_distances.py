@@ -114,6 +114,66 @@ def test_spx_profile_still_carries_its_own_vol_cone():
     assert SPX.market_hours is True and BTC.market_hours is False
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# NDX, added 2026-10-05. Its failure mode is inheriting another index's cone:
+# NDX's p25 realized 1h vol (0.001668) sits ABOVE SPX's p50 (0.001513), so SPX's
+# constants would classify a third of ordinary NDX hours as a high-vol regime,
+# and BTC's 0.003 floor would clamp vol upward on most NDX observations.
+# ─────────────────────────────────────────────────────────────────────────────
+def test_ndx_vol_cone_is_its_own():
+    from kalshi_btc_bot.instrument import BTC, SPX, NDX
+    assert NDX.vol_h_floor not in (BTC.vol_h_floor, SPX.vol_h_floor)
+    assert NDX.vol_h_cap not in (BTC.vol_h_cap, SPX.vol_h_cap)
+    assert NDX.vol_regime_low_h not in (BTC.vol_regime_low_h, SPX.vol_regime_low_h)
+    assert NDX.vol_regime_high_h not in (BTC.vol_regime_high_h, SPX.vol_regime_high_h)
+
+
+def test_ndx_cone_brackets_its_measured_vol():
+    """Measured 4,653 5-min ^NDX bars to 2026-10-05: p1 0.000813, p25 0.001668,
+    p50 0.002419, p95 0.005844, max 0.010358."""
+    from kalshi_btc_bot.instrument import NDX
+    P1, P25, P50, P95, MAX = 0.000813, 0.001668, 0.002419, 0.005844, 0.010358
+    assert NDX.vol_h_floor < P1, "floor must sit below the observed p1"
+    assert NDX.vol_h_cap > MAX, "cap must leave headroom over the worst hour"
+    assert NDX.vol_regime_low_h <= P50, "LOW boundary above the median pins the regime"
+    assert NDX.vol_regime_high_h >= P50, "HIGH boundary below the median pins the regime"
+    assert P25 * 0.8 <= NDX.vol_regime_low_h <= P25 * 1.2
+    assert P95 * 0.8 <= NDX.vol_regime_high_h <= P95 * 1.2
+
+
+def test_ndx_distances_scale_from_spx_by_measured_sigma():
+    """NDX 1h sigma is 6.36x SPX's IN POINTS (75.1 vs 11.8 on one 60-day
+    window). Every distance should carry that ratio, within rounding."""
+    from kalshi_btc_bot.instrument import SPX, NDX
+    RATIO = 75.1 / 11.8
+    for f in _FIELDS.values():
+        s, n = getattr(SPX, f), getattr(NDX, f)
+        if s == 0:
+            continue
+        got = n / s
+        assert 0.85 * RATIO <= got <= 1.15 * RATIO, (
+            f"{f}: NDX/SPX = {got:.2f}, expected ~{RATIO:.2f}")
+
+
+def test_ndx_series_is_the_liquid_one():
+    from kalshi_btc_bot.instrument import NDX
+    assert NDX.series == ("KXNASDAQ100U",), (
+        "KXNASDAQ100U is the hourly above/below book with 296k volume; the bare "
+        "NASDAQ100* tickers are legacy and return zero open markets")
+
+
+def test_ndx_is_market_hours():
+    from kalshi_btc_bot.instrument import NDX
+    assert NDX.market_hours is True, "NDX is a cash index, not 24/7 like BTC"
+
+
+def test_ndx_feed_is_distinct_from_spx():
+    from kalshi_btc_bot.spx_feed import SPXFeed, NDXFeed
+    assert NDXFeed.YF_SYMBOL != SPXFeed.YF_SYMBOL
+    assert NDXFeed.BOOTSTRAP_SYMBOL != SPXFeed.BOOTSTRAP_SYMBOL
+    assert "NDX" in NDXFeed.BOOTSTRAP_SYMBOL
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0
