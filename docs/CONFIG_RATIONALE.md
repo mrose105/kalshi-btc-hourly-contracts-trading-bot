@@ -2165,3 +2165,51 @@ holds.
 The measurement is OPTIMISTIC BY CONSTRUCTION: it assumes our order does not move
 the market, every resting contract is reachable, and queue position does not
 matter. All three are false in our favour, so the true ceiling is below $164.
+
+## NO_EDGE_GONE_MIN_GAIN re-tested 2026-10-05 — stays 0.0
+
+Re-run because the August revert was measured BEFORE maker exits existed, and
+the note above says to re-derive from `quotes` before touching it. The replay now
+resolves settlement from `quotes`. Hypothesis under test: positions bought near
+$0.78 should ride to $0.98-0.99 (20-25c/contract) instead of exiting at +2c.
+
+Same window, same config, only this constant varied:
+
+    min_gain        NET      ROC    win%  maker%  fees%    gross
+    0.0  (current) -$2.82  -0.56%  76.3%    52%   1.83%  +$27.73
+    0.20          -$28.75  -5.75%  65.8%    13%   2.31%   +$7.95
+    0.25          -$31.96  -6.39%  65.3%     6%   2.38%   +$5.68
+
+**Holding for the big move is ~10x worse.** Three things break together:
+
+    tier                 0.0   0.20   0.25
+    edge_gone (maker)    101     24     11
+    expired_settled       35     10      4
+    time_forced_no        34    129    152
+    misprice_failed       13     19     19
+
+1. THE MAKER PATH DISAPPEARS. `edge_gone` is the tier that rests and pays no fee.
+   Gating it on a large gain stops it firing, and the positions fall through to
+   `time_forced_no`, which CROSSES at full taker fee: 34 -> 152 trades. Maker
+   share 52% -> 6%, fee rate 1.83% -> 2.38% of notional. The free exit is traded
+   for the expensive one.
+
+2. GROSS P&L ALSO FALLS, +$27.73 -> +$5.68. This is what refutes the thesis
+   directly: if those contracts did run to 98-99, holding would capture more
+   gross even while paying more fees. It captures less. Positions up 2-3% do not
+   reliably reach 25%; they give it back.
+
+3. WIN RATE DROPS 76.3% -> 65.3%. Waiting converts winners into losers.
+
+So 2c is roughly where the edge actually is. `edge_gone` sells CONVERGENCE, not
+profit — it fires when model and market stop disagreeing, and that disagreement
+is small and short-lived. The 20-25c outcome exists but lies on the settlement
+path, reachable only by holding through the buzzer, which costs more than it
+pays.
+
+Independently reproduces the August "-$52 to gate it" result, with the mechanism
+now visible, and worse than before precisely BECAUSE maker exits made the early
+exit free.
+
+Curve covered: 0.0, 0.20, 0.25 (0.10 cancelled mid-run). Monotone across the
+three.
