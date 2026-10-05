@@ -40,6 +40,7 @@ from kalshi_bot import KalshiClient
 
 DEFAULT = ("KXBTC", "KXINXU", "KXINX", "NASDAQ100I", "NASDAQ100U", "NASDAQ100")
 GROSS_EDGE_PCT = 1.66          # % of notional, measured on BTC
+ZONE_LO, ZONE_HI = 0.10, 0.35  # YES ask band BOUNDARY_NO actually buys in
 
 
 def _f(m, k):
@@ -66,7 +67,7 @@ def main() -> None:
                      os.environ["KALSHI_PRIVATE_KEY_PATH"])
     print(f"\n  {'series':<12}{'open':>6}{'2-sided':>9}{'vol24h':>9}"
           f"{'spread':>8}{'bid med':>9}{'bid p90':>9}{'bid max':>9}"
-          f"{'spread % of notional':>22}")
+          f"{'in zone':>8}{'cross cost':>12}{'$ at top':>11}")
     for s in series:
         try:
             ms = c.get("/markets", {"series_ticker": s, "status": "open",
@@ -79,23 +80,45 @@ def main() -> None:
         vol = sum(_f(m, "volume_24h_fp") for m in ms)
         if not two:
             print(f"  {s:<12}{len(ms):>6}{0:>9}{vol:>9,.0f}"
-                  f"{'-':>8}{'-':>9}{'-':>9}{'-':>9}{'-':>22}")
+                  f"{'-':>8}{'-':>9}{'-':>9}{'-':>9}{'-':>8}{'-':>12}{'-':>11}")
             continue
         sp = [_f(m, "yes_ask_dollars") - _f(m, "yes_bid_dollars") for m in two]
         mid = [(_f(m, "yes_ask_dollars") + _f(m, "yes_bid_dollars")) / 2
                for m in two]
         sz = sorted(_f(m, "yes_bid_size_fp") for m in two)
         med_sp = st.median(sp)
-        # Half the spread is what crossing costs, as a share of the price paid.
-        cost = [100 * (a / 2) / p for a, p in zip(sp, mid) if p > 0]
+        # Half the spread as a share of the NO PRICE WE PAY — not of the YES
+        # ask. We buy NO at (1 - yes_bid), so a 1c spread on a $0.20 YES ask is
+        # 0.6% of the $0.81 NO notional, not 2.5% of the ask. Using the ask
+        # inflated this ~3.5x and nearly produced a wrong call on SPX.
+        # RESTRICTED TO THE TRADEABLE ZONE. Across the whole ladder this number
+        # is meaningless: the median market is a penny contract where yes_ask is
+        # ~$1.00, so buying NO at $0.01 against a $0.005 mid is a genuine 50% --
+        # correct arithmetic, irrelevant instrument. BOUNDARY_NO buys NO at
+        # roughly $0.65-$0.90, i.e. a YES ask of $0.10-$0.35.
+        cost, zone_sz = [], []
+        for m in two:
+            ya, yb = _f(m, "yes_ask_dollars"), _f(m, "yes_bid_dollars")
+            if not (ZONE_LO <= ya <= ZONE_HI):
+                continue
+            no_px, no_mid = 1 - yb, 1 - (ya + yb) / 2
+            if no_px > 0:
+                cost.append(100 * (no_px - no_mid) / no_px)
+                zone_sz.append(_f(m, "yes_bid_size_fp") * no_px)
         print(f"  {s:<12}{len(ms):>6}{len(two):>9}{vol:>9,.0f}"
               f"{100*med_sp:>7.1f}c{st.median(sz):>9,.0f}"
               f"{sz[int(len(sz)*0.9)]:>9,.0f}{sz[-1]:>9,.0f}"
-              f"{st.median(cost) if cost else 0:>21.1f}%")
-    print(f"\n  Last column is HALF the spread as a share of price — what it costs")
-    print(f"  to cross. Compare against a gross edge of {GROSS_EDGE_PCT:.2f}% of")
-    print(f"  notional: anything at or above that cannot be traded profitably,")
-    print(f"  whatever the depth.\n")
+              f"{len(cost):>8}"
+              + (f"{st.median(cost):>11.2f}%{st.median(zone_sz):>11,.0f}"
+                 if cost else f"{'-':>12}{'-':>11}"))
+    print(f"\n  Restricted to YES ask ${ZONE_LO:.2f}-${ZONE_HI:.2f} (NO "
+          f"${1-ZONE_HI:.2f}-${1-ZONE_LO:.2f}) — the band BOUNDARY_NO buys in.")
+    print(f"  'cross cost' = half the spread as a share of the NO price")
+    print(f"  PAID, which is the notional a NO position carries. Compare against")
+    print(f"  a gross edge of {GROSS_EDGE_PCT:.2f}% of notional — that figure is")
+    print(f"  BTC-measured and does NOT transfer to another instrument, so it")
+    print(f"  bounds BTC only. Anything at or above it cannot be traded")
+    print(f"  profitably at BTC's edge, whatever the depth.\n")
 
 
 if __name__ == "__main__":

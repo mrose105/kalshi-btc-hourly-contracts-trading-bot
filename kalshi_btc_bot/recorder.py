@@ -39,7 +39,18 @@ from pathlib import Path
 
 ENABLED = os.getenv("KALSHI_RECORD") == "1"
 
+# NAMESPACED BY INSTRUMENT, with BTC deliberately unchanged.
+#
+# Running a second instance on another instrument would otherwise interleave its
+# contracts into the SAME universe_<day>.jsonl.gz as BTC, silently corrupting
+# every replay and every measurement built on them. BTC keeps the bare
+# recordings/ path byte-for-byte so the 452MB of existing history, and every
+# tool that globs it, keeps working untouched. Anything else gets a subdirectory.
+from .instrument import ACTIVE as _REC_INST
+
 _DIR = Path(__file__).parent.parent / "recordings"
+if _REC_INST.name != "BTC":
+    _DIR = _DIR / _REC_INST.name
 _QUEUE: "queue.Queue[tuple[str, dict] | None]" = queue.Queue(maxsize=10000)
 _worker: threading.Thread | None = None
 _handles: dict[str, gzip.GzipFile] = {}

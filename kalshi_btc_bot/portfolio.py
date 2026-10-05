@@ -7,7 +7,14 @@ import time
 import uuid
 from pathlib import Path
 
-_LOG_PATH = Path(__file__).parent.parent / "trades.csv"
+from .instrument import ACTIVE as _PF_INST
+_INSTRUMENT_NAME = _PF_INST.name
+
+# Same namespacing as the recorder: a second instance must not append its fills
+# to BTC's trade log, which every P&L tool reads as one book. BTC keeps
+# trades.csv unchanged; another instrument writes trades_<NAME>.csv.
+_LOG_PATH = Path(__file__).parent.parent / (
+    "trades.csv" if _INSTRUMENT_NAME == "BTC" else f"trades_{_INSTRUMENT_NAME}.csv")
 _LOG_FIELDS = ["timestamp", "action", "ticker", "side", "count", "price", "true_prob", "pnl", "peak_pnl_pct", "reason", "mode"]
 
 
