@@ -2213,3 +2213,61 @@ exit free.
 
 Curve covered: 0.0, 0.20, 0.25 (0.10 cancelled mid-run). Monotone across the
 three.
+
+## NO_TARGET_PRICE — measured 2026-10-05, stays None
+
+Added because the ladder had NO tier that sold near certainty: NO_PROFIT_CAPTURE
+is an 80% GAIN, unreachable for any entry above $0.56 against a $1.00 cap, and
+measured entries run $0.70-$0.84. The hypothesis was that NO positions bought at
+$0.75 are tails being sold, likely to settle at $1.00, and should be ridden to
+$0.95-0.99 rather than exited at +2c.
+
+Two configurations, same window:
+
+                              NET      ROC   win%  maker%   gross
+    baseline (no target)   -$2.82   -0.56%  76.3%    52%  +$27.73
+    t95   target + edge_gone -$0.79  -0.16%  75.6%    64%  +$30.55
+    t95ride target, edge_gone
+            OFF, stop 0.65 -$16.98   -3.40%  66.0%    34%  +$19.94
+
+### The tier performs, but the performance is selection
+
+    target_price 🎯 (maker)   39 trades  +$53.48  avg +$1.37
+    edge_gone ✅   (maker)    87 trades  +$56.93  avg +$0.65
+
++$1.37/trade is 2.1x edge_gone, which reads as the best tier in the ladder. It is
+not marginal value. Those trades came from somewhere:
+
+    edge_gone        101 -> 87   (-14, were earning +$0.65 each)
+    expired_settled   35 -> 24   (-11, were earning +$1.15 each, FEE-FREE)
+    target_price       0 -> 39
+
+It is mostly harvesting trades that were already winning. Net of what they would
+have earned anyway the gain is small, and on most days negative.
+
+### Paired and shape tests, both negative
+
+    Delta +$2.03   95% [-$13.87, +$25.53]   two-sided p=0.9304
+    Days better 6/39, WORSE 13, unchanged 20
+    Sign test 6/19 better, p=0.1671 — pointing the wrong way
+    median day +0.000; 3 best days +$11.33, other 36 days -$9.30
+    trimmed mean -$0.120/day -> -$4.69 over 39 days
+    09-18 alone is +$9.36, i.e. the entire result
+
+Same signature as the buzzer-dump result: a headline carried by one day, a
+median of zero and a negative trimmed mean.
+
+### What survives
+
+The MOVE IS REAL. With the stop loosened in t95ride, target_price fired 65 times
+instead of 39 at +$1.58 each — positions genuinely do trickle toward $0.95 when
+not stopped out first. What fails is the economics of reaching it: silencing
+edge_gone sends 115 trades to the buzzer for -$89.56 and drops maker share to
+34%.
+
+t95 is also the CLOSEST any configuration has come: -0.16% against the baseline's
+-0.56%, with maker share at 64%, essentially on the ~65% break-even. Unlike the
+|z| floor or the buzzer dump it is not structurally broken, only unproven on 39
+days. Re-test at 80+ days before discarding.
+
+Default stays None. The knob and the `target_price` tier remain in place.
