@@ -127,10 +127,41 @@ def test_stops_are_not_gated_by_the_depth_check():
 
 
 def test_only_profit_exits_call_the_confirmation():
+    """PROFIT exits confirm against depth; STOPS never do.
+
+    Checked BY REASON rather than by a bare count. The count form failed on any
+    new tier whether or not the invariant held, which says nothing — adding
+    `target_price` in 2026-10 broke it while the rule it protects was intact.
+    The rule is that a stop must never be gated on depth: if the executable
+    price is worse than quoted, a stop is MORE valid, not less, and gating it
+    would leave the position open exactly when exiting matters.
+    """
+    import re
     src = open("kalshi_btc_bot/positions.py").read()
-    assert src.count("self._confirm_profit(") == 3, (
-        f"expected exactly 3 profit exits gated, found "
-        f"{src.count('self._confirm_profit(')}")
+    confirmed = set()
+    for m in re.finditer(r"self\._confirm_profit\(", src):
+        # the reason= that this confirmation guards, within the if ok: block
+        tail = src[m.end():m.end() + 420]
+        r = re.search(r'reason="([^"{ ]+)', tail)
+        if r:
+            confirmed.add(r.group(1))
+
+    STOPS = {"no_catastrophe", "misprice_failed", "time_forced_no",
+             "boundary_risk", "near_zero", "snipe_stop", "time_exit_OTM"}
+    leaked = confirmed & STOPS
+    assert not leaked, f"STOP gated on depth confirmation: {sorted(leaked)}"
+    assert confirmed, "no profit exit is confirming against depth at all"
+
+    # A confirmed reason should also be one the maker path may rest on — both
+    # sets mean "this is a profit exit". One DOCUMENTED exception:
+    # `misprice_time` is a profit capture that still crosses, because it fires
+    # inside hours < 0.08 and an unfilled rest in the last five minutes can turn
+    # a locked profit into zero. Any OTHER divergence is a real inconsistency.
+    CROSSES_ON_PURPOSE = {"misprice_time"}
+    odd = confirmed - set(C.MAKER_EXIT_REASONS) - CROSSES_ON_PURPOSE
+    assert not odd, (
+        f"confirmed as profit but neither rests nor is a documented "
+        f"exception: {sorted(odd)}")
 
 
 def test_config_is_read_module_qualified():

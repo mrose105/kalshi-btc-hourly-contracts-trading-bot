@@ -752,7 +752,15 @@ class Portfolio:
                 bid=bid, ask=ask,
             )
             true_prob = p_info["true_prob"]
-        if true_prob - ask < _C.MIN_EDGE:
+        # The wing may carry its OWN edge floor. It is a different instrument
+        # from the main book — an ATM band bought as a companion leg, not a
+        # standalone signal — so forcing it through MIN_EDGE couples two
+        # unrelated decisions. None keeps the shared floor, which is the
+        # historical behaviour.
+        _min_edge = _C.MIN_EDGE
+        if contract.get("signal") == "WING" and _C.WING_MIN_EDGE is not None:
+            _min_edge = _C.WING_MIN_EDGE
+        if true_prob - ask < _min_edge:
             return False
         limit = ask
 

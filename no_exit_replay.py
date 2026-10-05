@@ -835,6 +835,8 @@ def main() -> None:
                     help="override NO_STOP for this run")
     ap.add_argument("--edge-gone-ratio", type=float, default=None,
                     help="override NO_EDGE_GONE_RATIO for this run")
+    ap.add_argument("--target-price", type=float, default=None,
+                    help="sell when the NO bid reaches this absolute price")
     ap.add_argument("--edge-gone-min-gain", type=float, default=None,
                     help="require this much gain before edge_gone may fire")
     ap.add_argument("--time-forced-hours", type=float, default=None,
@@ -852,6 +854,8 @@ def main() -> None:
         C.TIME_FORCED_NO_HOURS = args.time_forced_hours
     if args.edge_gone_min_gain is not None:
         C.NO_EDGE_GONE_MIN_GAIN = args.edge_gone_min_gain
+    if args.target_price is not None:
+        C.NO_TARGET_PRICE = args.target_price
 
     print(f"\n  🔁 EXIT-LADDER REPLAY  {args.start} -> {args.end}  "
           f"${args.capital:.0f}")

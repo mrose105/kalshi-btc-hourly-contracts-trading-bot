@@ -46,6 +46,8 @@ from pathlib import Path
 
 import numpy as np
 
+FLOORS = (0.0125, 0.010, 0.0075, 0.005, 0.0025, 0.0)
+
 sys.path.insert(0, str(Path(__file__).parent))
 
 from kalshi_btc_bot import config as C
@@ -72,6 +74,8 @@ def main() -> None:
 
     why = Counter()
     n_fire = 0
+    edges = []
+    admit = {f: [] for f in FLOORS}
     ask_gap, need_no, have_no = [], [], []
     depth_detail = []
     seen_wing, seen_pass = set(), set()
@@ -133,8 +137,15 @@ def main() -> None:
                 tp = dist.posterior_prob(w, float(spot), float(vol),
                                          w.get("hours", 0.0), regime,
                                          bid=bid, ask=ask)["true_prob"]
-            if tp - ask < C.MIN_EDGE:
+            edge = tp - ask
+            edges.append(edge)
+            floor = C.WING_MIN_EDGE if C.WING_MIN_EDGE is not None else C.MIN_EDGE
+            if edge < floor:
                 why["4 edge (true - ask < MIN_EDGE)"] += 1
+                # What a looser floor would admit, and what its edge was.
+                for f in FLOORS:
+                    if edge >= f:
+                        admit[f].append(edge)
                 continue
 
             # DEPTH, exactly as buy() tests it.
@@ -187,6 +198,25 @@ def main() -> None:
         empty = sum(1 for d in depth_detail if d[2] == 0)
         print(f"    declines with a COMPLETELY EMPTY NO book: {empty:,}"
               f"  ({100*empty/len(depth_detail):.0f}%)")
+    if edges:
+        e = np.array(edges)
+        print(f"\n  WING EDGE AT THE MOMENT OF EVALUATION (n={len(e)})")
+        print(f"    median {np.median(e):+.4f}   mean {e.mean():+.4f}   "
+              f"p90 {np.percentile(e,90):+.4f}")
+        print(f"\n  WHAT A LOOSER FLOOR WOULD ADMIT (current floor "
+              f"{C.WING_MIN_EDGE if C.WING_MIN_EDGE is not None else C.MIN_EDGE:.4f})")
+        print(f"    {'floor':>8}{'extra wings':>14}{'their mean edge':>18}"
+              f"{'net after -1.4c':>18}")
+        for f in FLOORS:
+            a = admit[f]
+            if not a:
+                print(f"    {f:>8.4f}{0:>14}{'-':>18}{'-':>18}")
+                continue
+            m = float(np.mean(a))
+            # The wing's measured NET is -1.4c at the quoted price, against a
+            # gross of +0.5c. An admitted wing's net is its gross edge minus the
+            # 1.9c wedge between those two.
+            print(f"    {f:>8.4f}{len(a):>14}{m:>+18.4f}{m-0.019:>+18.4f}")
     print(f"{'='*66}")
 
 

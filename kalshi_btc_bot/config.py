@@ -33,7 +33,7 @@ MAKER_EXIT_TICKS_INSIDE     = 1                                # ticks better th
 MAKER_EXIT_REASONS = frozenset({                               # ALLOWLIST: only these may rest. Anything else crosses  → docs/CONFIG_RATIONALE.md#maker_exit_reasons
     "misprice_captured", "edge_gone", "gamma_lock", "peak_giveback",
     "scalp_lock", "momentum_locked", "profit_extracted", "snipe_lock",
-    "near_settlement", "mega_profit",
+    "near_settlement", "mega_profit", "target_price",
 })
 
 STOP_COOLDOWN_SECS          = 300                              # block re-entry on same ticker for 5 min after stop loss
@@ -122,7 +122,8 @@ NO_DIST_MIN                 = _INST.no_dist_min
 NO_DIST_MAX                 = _INST.no_dist_max
 NO_CASH_MIN_PCT             = 0.20                             # available cash > start_total * 0.20
 
-NO_PROFIT_CAPTURE           = 0.80                             # 80% gain → misprice_captured  → docs/CONFIG_RATIONALE.md#no_profit_capture
+NO_PROFIT_CAPTURE           = 0.80                             # 80% GAIN → misprice_captured. UNREACHABLE above a $0.56 entry — see NO_TARGET_PRICE  → docs/CONFIG_RATIONALE.md#no_profit_capture
+NO_TARGET_PRICE             = None                             # sell when the NO BID reaches this absolute price; None = off  → docs/CONFIG_RATIONALE.md#no_target_price
 NO_TIME_PROFIT              = 0.40                             # 40% gain + near expiry → misprice_time
 NO_STOP                     = 0.40                             # REVERTED to 0.40 — the tightening rested on biased settlement  → docs/CONFIG_RATIONALE.md#no_stop
 NO_STOP_CONFIRM_SECS        = 90                               # arm the stop, fire 90s later — sell the trade, not the spike  → docs/CONFIG_RATIONALE.md#no_stop_confirm_secs
@@ -201,6 +202,7 @@ BOUNDARY_NO_MIN_NET_EDGE    = 0.04                             # minimum ABSOLUT
 # ---------------------------------------------------------------------------
 WING_ENABLED                = True                             # PAPER OBSERVATION ONLY — edge measured NEGATIVE  → docs/CONFIG_RATIONALE.md#wing_enabled
 WING_SIZE_RATIO             = 1.0                              # wing contracts as a multiple of the NO leg
+WING_MIN_EDGE               = None                             # wing-only edge floor; None = use MIN_EDGE  → docs/CONFIG_RATIONALE.md#wing_min_edge
 
 # ---------------------------------------------------------------------------
 # Shadow recorder — price the looser gate set, do not trade it

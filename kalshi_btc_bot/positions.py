@@ -377,6 +377,26 @@ class PositionManager:
                 # price that does not exist at size is how a take-profit became
                 # -$1.82. Stops deliberately skip this check: if the executable
                 # price is worse, a stop is MORE valid, not less.
+                # ABSOLUTE PRICE TARGET — "let it trickle toward 1 and sell
+                # at 0.95-0.99".
+                #
+                # NO_PROFIT_CAPTURE below is a GAIN PERCENTAGE and is dead code
+                # for this strategy: 80% from a $0.75 entry is $1.35 against a
+                # $1.00 cap, and it is unreachable for ANY entry above $0.56.
+                # Measured entries run $0.70-$0.84, so the only profit exits that
+                # can actually fire are edge_gone (convergence, ~2c) and the
+                # buzzer. There was no tier that sold near certainty at all.
+                #
+                # Gated on the BID, not the mark: this must be a price we can
+                # actually leave at. _confirm_profit then re-checks it against
+                # the depth the whole position needs.
+                _tgt = getattr(_C, "NO_TARGET_PRICE", None)
+                if _tgt and no_bid_px >= _tgt and not fresh:
+                    ok, px = self._confirm_profit(ticker, pos, entry, no_bid_px)
+                    if ok:
+                        self.portfolio.sell(ticker, px, reason="target_price 🎯")
+                        continue
+
                 if no_pnl_pct >= _C.NO_PROFIT_CAPTURE and not fresh:
                     ok, px = self._confirm_profit(ticker, pos, entry, no_bid_px)
                     if ok:
