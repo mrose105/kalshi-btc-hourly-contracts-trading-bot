@@ -44,7 +44,11 @@ def main():
     print(f"  YES exits: gamma_lock · peak_giveback · scalp · momentum · "
           f"strong · mega · time · stop · near_settlement")
     if recorder.ENABLED:
-        print(f"  📼 Recording market data -> recordings/ "
+        # Print the REAL directory. It is namespaced per instrument, and a
+        # banner claiming "recordings/" while SPX writes to recordings/SPX/ is
+        # how someone concludes the isolation did not work.
+        print(f"  📼 Recording market data -> "
+              f"{recorder._DIR.relative_to(Path(__file__).parent.parent)}/ "
               f"(books every {RECORD_BOOK_INTERVAL}s)")
     print(f"  Sync every {SYNC_INTERVAL}s | scan every {SCAN_INTERVAL}s")
     print("="*62 + "\n")
