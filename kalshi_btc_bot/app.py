@@ -37,7 +37,7 @@ def main():
         ("BOUNDARY_NO", ENABLE_BOUNDARY_NO), ("MISPRICE_NO", ENABLE_MISPRICE_NO),
     ) if on]
     print("="*62)
-    print("  🧠 KALSHI BTC QUANT v5.0")
+    print(f"  🧠 KALSHI {INSTRUMENT.name} QUANT v5.0")
     print(f"  Sizing: {_C.MAX_TRADE_PCT:.1%}/trade | Max exposure: {MAX_EXPOSURE_PCT:.0%} | "
           f"NO sizing: {NO_TRADE_PCT:.1%}")
     print(f"  Signals: {' + '.join(signals_on)}")
@@ -145,7 +145,7 @@ def main():
             _m = f"⏳✗ EXPIRED {_tk[-18:]} — dip never came"
             live_view.log_event(_m) if live_view.ENABLED else print(f"     {_m}")
 
-        header = (f"[{t}] BTC=${spot:,.0f} | "
+        header = (f"[{t}] {INSTRUMENT.name}={INSTRUMENT.fmt_strike(spot)} | "
                   f"{regime['regime']} {regime['direction']} "
                   f"conf={regime['conf']:.0%} | "
                   f"mom={regime['mom']:+.3%} accel={regime['accel']:+.3%} "

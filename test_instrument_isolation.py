@@ -90,5 +90,36 @@ check("BTC day-file naming is intact",
 check("instrument name is uppercased consistently",
       paths_for("spx")[0] == spx_dir, "lowercase env var took a different path")
 
+# ── 3. THE UI MUST NAME THE INSTRUMENT IT IS TRADING ────────────────────────
+# Running three bots side by side, the 2-second header is how a human knows
+# which terminal is which. Hardcoded "BTC" there made an NDX window look like a
+# BTC one, which is how you act on the wrong book.
+import re as _re
+app_src = open("kalshi_btc_bot/app.py").read()
+pf_src = open("kalshi_btc_bot/portfolio.py").read()
+check("the scan header is not hardcoded to BTC",
+      'f"[{t}] BTC=' not in app_src,
+      "an NDX terminal would print BTC=")
+check("the startup banner is not hardcoded to BTC",
+      '"  🧠 KALSHI BTC QUANT' not in app_src)
+check("the dashboard title is not hardcoded to BTC",
+      '💰 BTC QUANT' not in pf_src)
+check("the header renders through the instrument",
+      "INSTRUMENT.fmt_strike(spot)" in app_src,
+      "strike formatting differs: BTC is dollars, indices are points")
+
+# And BTC's rendering must be unchanged, since that is the live bot.
+import importlib, os as _os
+_prev = _os.environ.get("KALSHI_INSTRUMENT")
+_os.environ.pop("KALSHI_INSTRUMENT", None)
+for _m in ("kalshi_btc_bot.instrument",):
+    sys.modules.pop(_m, None)
+_inst = importlib.import_module("kalshi_btc_bot.instrument")
+check("BTC still renders with a dollar sign",
+      _inst.ACTIVE.fmt_strike(84712.0) == "$84,712",
+      _inst.ACTIVE.fmt_strike(84712.0))
+if _prev is not None:
+    _os.environ["KALSHI_INSTRUMENT"] = _prev
+
 print(f"\n{len(PASS)}/{len(PASS) + len(FAIL)} passed")
 sys.exit(1 if FAIL else 0)
