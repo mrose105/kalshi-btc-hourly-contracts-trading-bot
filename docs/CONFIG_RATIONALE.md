@@ -2112,3 +2112,56 @@ the same sample with far less variance.
 **Falsifiable:** if maker share settles below 65% over the next ~50 round trips,
 the replay's -0.56% stands and nothing has changed. If it holds above, net is
 positive for a reason that has nothing to do with forecasting.
+
+## Is this scalable to $1,000+ positions? No. Ceiling is ~$164.
+
+`size_slippage.py`, 09-10..09-26, 130 priced-good entry moments. Measured as
+SLIPPAGE, not fill rate: walking deeper always fills eventually, at a worse
+price, and the whole gross edge is 1.66% of notional while ONE CENT on a $0.78
+contract is 1.28%. Size is limited by what you pay for it, not by whether depth
+exists.
+
+    target  contracts  fills  slip    slip%   net@maker  net@taker
+    $   85       109    100%  0.00c   0.00%     +0.30%     -0.85%
+    $  250       321    100%  0.49c   0.63%     -0.33%     -1.48%
+    $  500       641     95%  1.94c   2.43%     -2.13%     -3.28%
+    $1,000     1,282     67%  4.43c   5.43%     -5.13%     -6.28%
+    $2,000     2,564     33%  6.12c   7.36%     -7.06%     -8.21%
+    $5,000     6,410      9%  6.93c   8.64%     -8.34%     -9.49%
+
+A $1,000 position costs 5.43% of notional in slippage against 0.30% of available
+margin — **18x the entire headroom** — and fully fills only 67% of the time.
+
+### Break-even size depends entirely on the maker share
+
+    size     slip%   net @89% maker   net @52% maker
+                     (live, 9 trips)  (replay, 39 days)
+    $   10   0.00%        +0.30%           -0.17%
+    $   85   0.00%        +0.30%           -0.17%
+    $  150   0.25%        +0.05%           -0.42%
+    $  250   0.63%        -0.33%           -0.80%
+    $1,000   5.43%        -5.13%           -5.60%
+
+    at 89% maker (live):   break-even ≈ $164/position
+    at 52% maker (replay): NEGATIVE AT ANY SIZE
+    current live sizing:   ~$9.50/position
+
+Slippage is flat to about $85 — the top of book absorbs it — then rises fast.
+So the ceiling is not set by liquidity drying up but by the margin being thin
+enough that a fraction of a tick erases it.
+
+**The strategy has ~17x of size headroom ($9.50 -> $164), not 100x.** And that
+headroom exists ONLY if the 89% live maker share holds; at the replay's 52% there
+is no profitable size at all, which is the same thing the maker-share break-even
+of ~65% says from the other direction.
+
+### What this does not say
+
+Scaling the STRATEGY is not scaling the ACCOUNT. `MAX_POSITIONS = 4` and ~4.5
+entries/day cap deployed capital independently of position size. At the $164
+ceiling and 4 slots that is ~$650 of simultaneous exposure, whatever the account
+holds.
+
+The measurement is OPTIMISTIC BY CONSTRUCTION: it assumes our order does not move
+the market, every resting contract is reachable, and queue position does not
+matter. All three are false in our favour, so the true ceiling is below $164.
