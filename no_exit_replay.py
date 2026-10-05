@@ -835,6 +835,8 @@ def main() -> None:
                     help="override NO_STOP for this run")
     ap.add_argument("--edge-gone-ratio", type=float, default=None,
                     help="override NO_EDGE_GONE_RATIO for this run")
+    ap.add_argument("--edge-gone-min-gain", type=float, default=None,
+                    help="require this much gain before edge_gone may fire")
     ap.add_argument("--time-forced-hours", type=float, default=None,
                     help="override TIME_FORCED_NO_HOURS; <=0 holds to settlement")
     ap.add_argument("--verbose", action="store_true")
@@ -848,6 +850,8 @@ def main() -> None:
         C.NO_EDGE_GONE_RATIO = args.edge_gone_ratio
     if args.time_forced_hours is not None:
         C.TIME_FORCED_NO_HOURS = args.time_forced_hours
+    if args.edge_gone_min_gain is not None:
+        C.NO_EDGE_GONE_MIN_GAIN = args.edge_gone_min_gain
 
     print(f"\n  🔁 EXIT-LADDER REPLAY  {args.start} -> {args.end}  "
           f"${args.capital:.0f}")
