@@ -381,9 +381,21 @@ class ReplayPortfolio(Portfolio):
 # ─────────────────────────────────────────────────────────────
 # DRIVER
 # ─────────────────────────────────────────────────────────────
+def recordings_dir() -> str:
+    """Where this instrument's recordings live.
+
+    Mirrors recorder._DIR exactly: BTC keeps the bare recordings/ path so the
+    452MB of existing history and every tool globbing it keep working, and any
+    other instrument sits in a subdirectory. Reading the recorder rather than
+    rebuilding the rule means the two cannot drift apart.
+    """
+    from kalshi_btc_bot import recorder as _rec
+    return str(_rec._DIR)
+
+
 def daterange_paths(stream: str, start: str, end: str) -> list[str]:
     out = []
-    for p in sorted(glob.glob(f"recordings/{stream}_*.jsonl.gz")):
+    for p in sorted(glob.glob(f"{recordings_dir()}/{stream}_*.jsonl.gz")):
         day = Path(p).stem.split("_")[1][:10]
         if start <= day <= end:
             out.append(p)

@@ -162,8 +162,20 @@ def tolerant_jsonl_gz(path: str) -> list[dict]:
         nxt = (i - len(dec.unused_data)) if dec.eof else -1
         pos = nxt if nxt > start else start + 3
 
-    rows.sort(key=lambda r: r.get("t", ""))
-    return rows
+    # DROP ANYTHING THAT IS NOT A TIMESTAMPED OBJECT.
+    #
+    # Recovering readable members from a damaged file can yield a valid JSON
+    # SCALAR parsed out of a fragment — a bare float, a string, null. Those are
+    # not rows, and `rows.sort(key=lambda r: r.get("t", ""))` died with
+    # "'float' object has no attribute 'get'" on a corrupted 2026-10-07 SPX
+    # quotes file. A reader whose entire purpose is surviving damage must not
+    # abort on the damage it recovered.
+    clean = [r for r in rows if isinstance(r, dict) and isinstance(r.get("t"), str)]
+    if len(clean) != len(rows):
+        print(f"     ⚠️  {path}: dropped {len(rows) - len(clean):,} non-row "
+              f"fragments from a damaged file ({len(clean):,} rows kept)")
+    clean.sort(key=lambda r: r["t"])
+    return clean
 
 
 def load_ticks(pattern: str) -> list[dict]:
@@ -277,11 +289,43 @@ def join_regimes(universe: list[dict], quotes: list[dict],
     Rows with no snapshot at or before the tick, or one older than
     tolerance_secs, are dropped rather than back-filled.
     """
-    regime_rows = [row for row in quotes if row.get("rg")]
-    stamps = [dt.datetime.fromisoformat(row["t"]) for row in regime_rows]
-    joined = []
+    # SKIP UNPARSEABLE TIMESTAMPS RATHER THAN CRASH.
+    #
+    # tolerant_jsonl_gz exists because recordings DO get damaged — it recovers
+    # readable members from a corrupt file — but recovery can still hand back a
+    # garbled row. A 2026-10-05 SPX quotes file produced
+    # '10z18.65006T00:06:09.901+00:00' where a date belonged, and that one row
+    # aborted the whole replay. A consumer that dies on a single bad row
+    # defeats the tolerant reader entirely.
+    #
+    # Dropping is safe here in a way back-filling would not be: a missing
+    # regime snapshot already drops its tick below, and both streams are
+    # sampled every ~2s, so one lost row costs one tick rather than skewing a
+    # join. Corruption is COUNTED, not silent — a file that is mostly garbage
+    # must look different from a clean one.
+    regime_rows, stamps, bad_q = [], [], 0
+    for row in quotes:
+        if not row.get("rg"):
+            continue
+        try:
+            stamps.append(dt.datetime.fromisoformat(row["t"]))
+            regime_rows.append(row)
+        except (ValueError, TypeError, KeyError):
+            bad_q += 1
+    # Recovered members arrive out of order, and bisect below needs sorted
+    # stamps; a single bad row could also have left a gap mid-sequence.
+    if stamps != sorted(stamps):
+        pairs = sorted(zip(stamps, regime_rows), key=lambda p: p[0])
+        stamps = [p[0] for p in pairs]
+        regime_rows = [p[1] for p in pairs]
+
+    joined, bad_u = [], 0
     for row in universe:
-        when = dt.datetime.fromisoformat(row["t"])
+        try:
+            when = dt.datetime.fromisoformat(row["t"])
+        except (ValueError, TypeError, KeyError):
+            bad_u += 1
+            continue
         # bisect_right - 1 is the last stamp <= when; a stamp exactly equal to
         # the tick is contemporaneous, not future, so it is allowed.
         index = bisect.bisect_right(stamps, when) - 1
@@ -291,6 +335,9 @@ def join_regimes(universe: list[dict], quotes: list[dict],
         if age > tolerance_secs:
             continue
         joined.append({**row, "rg": regime_rows[index]["rg"]})
+    if bad_q or bad_u:
+        print(f"     ⚠️  skipped {bad_q} corrupt quote and {bad_u} corrupt "
+              f"universe timestamps ({len(joined):,} ticks joined)")
     return joined
 
 
