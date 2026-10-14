@@ -51,6 +51,59 @@ from .instrument import ACTIVE as _REC_INST
 _DIR = Path(__file__).parent.parent / "recordings"
 if _REC_INST.name != "BTC":
     _DIR = _DIR / _REC_INST.name
+
+# ── ONE RECORDER PER INSTRUMENT, ENFORCED ───────────────────────────────────
+# Namespacing above stops BTC and SPX colliding. It does NOT stop two instances
+# of the SAME instrument, and that is what actually destroyed data: a second SPX
+# process co-wrote recordings/SPX/universe_<day>.jsonl.gz with the user's for
+# three days. gzip has no record framing — two appenders interleave members and
+# flush mid-stream, so the file stays openable and most of it decompresses, then
+# the middle is garbage. SPX lost 3 of 4 days (118/31/117 rows against ~17,000)
+# and nothing failed loudly; the damage only surfaced at read time, three days
+# later, as a reader crash.
+#
+# fcntl.flock, not a pidfile. A pidfile has to decide whether a recorded PID is
+# stale, which needs a liveness check that can be wrong in both directions — and
+# guessing "stale" on a live process is exactly the corruption we are preventing.
+# An flock is held by the kernel for as long as the process lives and is released
+# on exit, kill -9, or crash, so there is no stale state to adjudicate: if the
+# lock is taken, another recorder is genuinely alive right now.
+#
+# Acquired at IMPORT, and fatal. Later, from _emit(), the exception would surface
+# on whichever trading thread happened to record first, possibly mid-order; here
+# it lands before the bot has looked at a book. Fatal rather than
+# record-disabled because two instances on one instrument are also two instances
+# trading one Kalshi account.
+_lockfile = None
+
+
+def _claim_dir() -> None:
+    global _lockfile
+    import fcntl
+    _DIR.mkdir(parents=True, exist_ok=True)
+    path = _DIR / ".recorder.lock"
+    f = open(path, "w")
+    try:
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        raise SystemExit(
+            f"\n  ✖  Another {_REC_INST.name} recorder already holds "
+            f"{path}.\n"
+            f"     Two processes appending the same .jsonl.gz silently corrupt\n"
+            f"     it — this is what destroyed three days of SPX data.\n\n"
+            f"     Either that instance is still running (check {_DIR}/ mtimes\n"
+            f"     — do NOT use ps, the sandbox reports every process dead), or\n"
+            f"     stop it before starting this one. To run a SECOND instrument\n"
+            f"     instead, set KALSHI_INSTRUMENT to a different one.\n")
+    # Held for the life of the process. Keeping the reference is what keeps the
+    # lock: letting `f` be collected closes the fd and releases it.
+    _lockfile = f
+
+
+if ENABLED:
+    _claim_dir()
+
 _QUEUE: "queue.Queue[tuple[str, dict] | None]" = queue.Queue(maxsize=10000)
 _worker: threading.Thread | None = None
 _handles: dict[str, gzip.GzipFile] = {}
