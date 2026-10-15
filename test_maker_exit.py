@@ -114,10 +114,16 @@ check("a maker fill logs to TRADE LOG, not RECENT EVENTS",
       "the completed exit would not appear in the trade panel")
 check("it still writes the CSV row", 'self._log_trade("sell"' in body)
 # The REST itself is not a trade and correctly stays an event.
+# Bounded by the NEXT branch, not by a byte count: a fixed window (this was
+# 900 chars) measures how long the comments are, and broke the moment the
+# MAKER_EXIT_FLOOR_GAIN rationale was added while the invariant still held.
 i_rest = pf_src.find("if may_rest and _C.PAPER_TRADING")
+i_cross = pf_src.find("if _C.PAPER_TRADING:", i_rest)
+rest_block = pf_src[i_rest:i_cross]
+check("the resting branch was located", 0 < i_rest < i_cross,
+      f"i_rest={i_rest} i_cross={i_cross}")
 check("the resting notice stays an event",
-      "log_event" in pf_src[i_rest:i_rest + 900]
-      and "log_trade" not in pf_src[i_rest:i_rest + 900],
+      "log_event" in rest_block and "log_trade" not in rest_block,
       "resting has not sold anything yet")
 check("it retires the cost basis", "self.real_port" in body)
 
@@ -252,6 +258,67 @@ C.MAKER_EXIT_ENABLED = True
 check("MAKER_EXIT_ENABLED exists", isinstance(getattr(C, "MAKER_EXIT_ENABLED", None), bool))
 check("MAKER_EXIT_TICKS_INSIDE is a small positive tick count",
       0 < getattr(C, "MAKER_EXIT_TICKS_INSIDE", 0) <= 5)
+
+# ── MAKER_EXIT_FLOOR_GAIN: move the exit PRICE, not the TRIGGER ─────────────
+# edge_gone fires on `no_pnl_pct > 0`, which a NO decaying toward $1.00 crosses
+# within a tick or two, so realized exits are +2-4%. Making the TIER WAIT
+# (NO_EDGE_GONE_MIN_GAIN) measured ~10x worse at 0.20/0.25 because nothing is
+# resting during the ride and the position falls through to time_forced_no,
+# crossing a thin buzzer book. This raises the resting price instead, so an
+# order is on the book the whole way up.
+check("MAKER_EXIT_FLOOR_GAIN defaults to off",
+      getattr(C, "MAKER_EXIT_FLOOR_GAIN", None) == 0.0,
+      f"got {getattr(C, 'MAKER_EXIT_FLOOR_GAIN', None)} — this ships inert "
+      "until measured")
+
+# Off: exactly one tick inside the bid, i.e. today's behaviour.
+C.MAKER_EXIT_FLOOR_GAIN = 0.0
+s = sellable({"no": [[86.0, "200"]], "yes": []}, entry=0.80)
+s.sell("T", 0.86, reason="edge_gone")
+check("floor 0.0 rests one tick inside the bid, as before",
+      abs(s.positions["T"]["maker_rest"]["price"] - 0.87) < 1e-9,
+      str(s.positions["T"]["maker_rest"]))
+
+# On: the floor lifts the rest above the bid. entry 0.80 x 1.15 = 0.92 > 0.87.
+C.MAKER_EXIT_FLOOR_GAIN = 0.15
+s = sellable({"no": [[86.0, "200"]], "yes": []}, entry=0.80)
+out = s.sell("T", 0.86, reason="edge_gone")
+check("the floor lifts the rest above the bid",
+      out is False and abs(s.positions["T"]["maker_rest"]["price"] - 0.92) < 1e-9,
+      str(s.positions.get("T", {}).get("maker_rest")))
+check("lifting the rest still books no cash and no fee",
+      abs(s.real_cash - 100.0) < 1e-9)
+
+# The floor is a FLOOR, never a ceiling: a bid already past it must not be
+# dragged back down, or a position that ran to 0.97 would rest at 0.92.
+s = sellable({"no": [[96.0, "200"]], "yes": []}, entry=0.80)
+s.sell("T", 0.96, reason="edge_gone")
+check("a bid already above the floor is not dragged down to it",
+      abs(s.positions["T"]["maker_rest"]["price"] - 0.97) < 1e-9,
+      str(s.positions["T"]["maker_rest"]))
+
+# THE CAP. 0.84 x 1.20 = 1.008, and the `0.0 < rest_px < 1.0` guard would
+# reject that and silently fall through to CROSSING — losing the free exit on
+# exactly the high-cost entries that most need it. Must clamp to 0.99 instead.
+C.MAKER_EXIT_FLOOR_GAIN = 0.20
+s = sellable({"no": [[86.0, "200"]], "yes": []}, entry=0.84)
+out = s.sell("T", 0.86, reason="edge_gone")
+check("a floor over $1.00 clamps to $0.99 instead of crossing",
+      out is False and "T" in s.positions
+      and abs(s.positions["T"]["maker_rest"]["price"] - 0.99) < 1e-9,
+      f"out={out} rest={s.positions.get('T', {}).get('maker_rest')}")
+
+# A STOP must still cross, whatever the floor says. The floor only ever applies
+# on the allowlisted profit path, but this is the invariant worth re-asserting:
+# a floor that leaked onto a stop would leave the position live while underwater.
+s = sellable({"no": [[86.0, "200"]], "yes": []}, entry=0.80)
+check("the floor never applies to a stop",
+      s.sell("T", 0.86, reason="stop_35%") is True and "T" not in s.positions)
+s = sellable({"no": [[86.0, "200"]], "yes": []}, entry=0.80)
+check("the floor never applies to no_catastrophe",
+      s.sell("T", 0.86, reason="no_catastrophe 🛑") is True
+      and "T" not in s.positions)
+C.MAKER_EXIT_FLOOR_GAIN = 0.0
 
 print(f"\n{len(PASS)}/{len(PASS) + len(FAIL)} passed")
 sys.exit(1 if FAIL else 0)

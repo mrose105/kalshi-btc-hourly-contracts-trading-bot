@@ -1312,6 +1312,29 @@ class Portfolio:
         if may_rest and _C.PAPER_TRADING:
             tick = _C.MAKER_EXIT_TICKS_INSIDE / 100.0
             rest_px = round(bid + tick, 2)
+            # ── AMBITIOUS REST: move the PRICE, not the TRIGGER ─────────────
+            # edge_gone fires on `no_pnl_pct > 0`, which a NO decaying toward
+            # $1.00 crosses almost immediately, so the realized exits are +2-4%
+            # — $0.26 on a $9.75 position. The obvious fix is to make the tier
+            # wait (NO_EDGE_GONE_MIN_GAIN), and that measured ~10x WORSE at
+            # 0.20/0.25: suppressing the tier means no order is resting at all
+            # during the ride, so the position falls through to time_forced_no
+            # and CROSSES a thin buzzer book, paying the taker fee it was
+            # resting to avoid. Maker share collapsed 52% -> 6%.
+            #
+            # This keeps the trigger where it is and raises where we REST. An
+            # order sits on the book the whole way up, so convergence toward
+            # $1.00 fills it for free on a favorable tick, while the stop and
+            # catastrophe tiers stay live underneath if the move reverses.
+            # 0.0 keeps the current behavior exactly.
+            _floor = getattr(_C, "MAKER_EXIT_FLOOR_GAIN", 0.0)
+            if _floor > 0 and pos.get("entry", 0) > 0:
+                # CAPPED AT $0.99, not skipped. `0.0 < rest_px < 1.0` below
+                # would reject an over-$1.00 price and silently drop the whole
+                # position back to crossing — and it is the HIGH entries
+                # ($0.84 x 1.20 = $1.008) that most need the free exit.
+                rest_px = max(rest_px,
+                              min(round(pos["entry"] * (1 + _floor), 2), 0.99))
             if 0.0 < rest_px < 1.0:
                 with self.lock:
                     pos_now = self.positions.get(ticker)

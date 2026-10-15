@@ -851,6 +851,10 @@ def main() -> None:
                     help="sell when the NO bid reaches this absolute price")
     ap.add_argument("--edge-gone-min-gain", type=float, default=None,
                     help="require this much gain before edge_gone may fire")
+    ap.add_argument("--maker-floor-gain", type=float, default=None,
+                    help="rest profit exits no lower than entry*(1+x) instead "
+                         "of one tick inside the bid (moves the exit PRICE, "
+                         "where --edge-gone-min-gain moves the TRIGGER)")
     ap.add_argument("--time-forced-hours", type=float, default=None,
                     help="override TIME_FORCED_NO_HOURS; <=0 holds to settlement")
     ap.add_argument("--verbose", action="store_true")
@@ -866,6 +870,8 @@ def main() -> None:
         C.TIME_FORCED_NO_HOURS = args.time_forced_hours
     if args.edge_gone_min_gain is not None:
         C.NO_EDGE_GONE_MIN_GAIN = args.edge_gone_min_gain
+    if args.maker_floor_gain is not None:
+        C.MAKER_EXIT_FLOOR_GAIN = args.maker_floor_gain
     if args.target_price is not None:
         C.NO_TARGET_PRICE = args.target_price
 
@@ -874,6 +880,9 @@ def main() -> None:
     print(f"  NO_STOP={C.NO_STOP}  NO_EDGE_GONE_RATIO={C.NO_EDGE_GONE_RATIO}  "
           f"MIN_HOLD_SECS={C.MIN_HOLD_SECS}  "
           f"TIME_FORCED_NO_HOURS={C.TIME_FORCED_NO_HOURS}")
+    print(f"  NO_EDGE_GONE_MIN_GAIN={C.NO_EDGE_GONE_MIN_GAIN}  "
+          f"MAKER_EXIT_FLOOR_GAIN={C.MAKER_EXIT_FLOOR_GAIN}  "
+          f"NO_TARGET_PRICE={getattr(C, 'NO_TARGET_PRICE', None)}")
     res = run(args.start, args.end, args.capital, args.verbose)
     report(res, args.capital, args.dump_days)
 

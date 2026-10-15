@@ -691,6 +691,56 @@ Supersedes the Jul 22 sweep (z2.5 / stop 0.40, "best overall return 1407%"),
 which was run on the 250-wide RANGE band that does not trade — see
 BACKTEST_INTEGRITY.md section 4 and QUANT_STANDARDS_AUDIT.md section 1d.
 
+## MAKER_EXIT_FLOOR_GAIN
+
+**0.0 (inert) as of 2026-10-15.** Rest profit exits no lower than
+`entry × (1 + x)`; 0.0 keeps the historical behaviour of resting one tick inside
+the standing bid.
+
+**The problem.** `edge_gone` fires on `no_pnl_pct > 0`, and a NO decaying toward
+$1.00 crosses that within a tick or two, so realized exits run +2-4% — live
+round trips of +$0.26, +$0.27, +$0.39 on a ~$9.75 position. The standing user
+thesis is that a NO bought at $0.75 should ride toward $0.95-0.99.
+
+**Why this is a different lever from NO_EDGE_GONE_MIN_GAIN.** That knob moves
+the TRIGGER — it makes the tier wait — and measured ~10x worse at 0.20/0.25
+(see below). The mechanism of that failure is the point: while the tier is
+suppressed **no order is resting at all**, so the position falls through to
+`time_forced_no` and CROSSES a thin buzzer book, paying the taker fee the maker
+exit exists to avoid. Maker share collapsed 52% → 6%.
+
+This moves the PRICE instead. The trigger stays where it is, so an order is on
+the book the whole way up and convergence toward $1.00 fills it for free on a
+favourable tick, while the stop and catastrophe tiers stay live underneath if
+the move reverses.
+
+Capped at $0.99, not skipped: `0.84 × 1.20 = 1.008`, and the `0.0 < rest_px <
+1.0` guard would reject that and silently fall through to crossing — losing the
+free exit on exactly the high-cost entries that most need it.
+
+**Indicative first reading**, 08-20..08-23 only (4 day-clusters against a
+MIN_CLUSTERS=30 bar — establishes nothing, recorded because it is the first
+evidence this lever behaves differently from the trigger version):
+
+                        floor 0.0    floor 0.15
+    net                   -$6.43        -$3.97
+    median per trip       +$0.115       +$1.250
+    edge_gone avg/trade   +$0.55        +$1.40
+    edge_gone total      +$13.72       +$19.54
+    maker share              78%           47%
+    time_forced_no    5 / -$10.73   10 / -$15.32
+    win rate               78.1%         60.0%
+
+The predicted cost is real and visible — maker share halves, the buzzer doubles
+— but total maker profit RISES on 11 fewer maker exits. That is the opposite
+signature from the trigger version, where gross fell too.
+
+Do not ship on this. 4 clusters, and `time_forced_no` getting worse is the
+failure mode that killed the previous two attempts at this thesis
+(NO_EDGE_GONE_MIN_GAIN below, and `#no_target_price`). Needs the full 60-day
+run, a `paired_delta.py` comparison, the median-day shape test, and a
+max-statistic permutation p across every floor scanned.
+
 ## NO_EDGE_GONE_MIN_GAIN
 
 **0.0 as of 2026-08-28** (0.15 for the two days between). `edge_gone` fires on
