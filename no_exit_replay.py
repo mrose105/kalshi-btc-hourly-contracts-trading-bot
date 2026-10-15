@@ -393,6 +393,21 @@ def recordings_dir() -> str:
     return str(_rec._DIR)
 
 
+def last_recorded_day(stream: str = "universe") -> str:
+    """The newest recorded UTC day, for use as the default --end.
+
+    --end was hardcoded to "2026-08-31". Recording continued past it, so every
+    run that did not pass an explicit range silently measured the first 20 days
+    of a 65-day archive and reported 14 day-clusters against a MIN_CLUSTERS=30
+    bar — while looking, from the output, like a full-history run. A stale
+    constant here does not fail, it just quietly shrinks the sample, so it is
+    derived from the files instead.
+    """
+    days = sorted(Path(p).stem.split("_")[1][:10]
+                  for p in glob.glob(f"{recordings_dir()}/{stream}_*.jsonl.gz"))
+    return days[-1] if days else "2026-08-31"
+
+
 def daterange_paths(stream: str, start: str, end: str) -> list[str]:
     out = []
     for p in sorted(glob.glob(f"{recordings_dir()}/{stream}_*.jsonl.gz")):
@@ -841,7 +856,9 @@ def main() -> None:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--start", default="2026-08-12")
-    ap.add_argument("--end", default="2026-08-31")
+    ap.add_argument("--end", default=None,
+                    help="default: the newest recorded day (was hardcoded to "
+                         "2026-08-31, silently capping every run at 20 days)")
     ap.add_argument("--capital", type=float, default=500.0)
     ap.add_argument("--no-stop", type=float, default=None,
                     help="override NO_STOP for this run")
@@ -861,6 +878,8 @@ def main() -> None:
     ap.add_argument("--dump-days", default=None,
                     help="write per-day net P&L to this JSON, for paired_delta.py")
     args = ap.parse_args()
+    if args.end is None:
+        args.end = last_recorded_day()
 
     if args.no_stop is not None:
         C.NO_STOP = args.no_stop
