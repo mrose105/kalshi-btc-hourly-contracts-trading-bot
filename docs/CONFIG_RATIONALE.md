@@ -741,6 +741,40 @@ failure mode that killed the previous two attempts at this thesis
 run, a `paired_delta.py` comparison, the median-day shape test, and a
 max-statistic permutation p across every floor scanned.
 
+**Full paired run, 2026-10-15** — 08-12..10-14, 54 day-clusters, both arms
+pinned to the same `--end` (`.replay_out/paired_f0{00,15}.*`):
+
+                        floor 0.0    floor 0.15
+    net                  +$20.22       +$28.80
+    gross                +$58.97       +$69.87
+    taker fees           -$38.75       -$41.07
+    win rate               78.0%         69.8%
+    maker share              54%           36%
+    edge_gone maker  132 / +$99.33   87 / +$122.02  (avg +$0.75 → +$1.40)
+    expired_settled   46 / +$58.78   64 / +$76.88
+    time_forced_no    42 / -$60.71   59 / -$70.64
+    misprice_failed   15 / -$41.52   21 / -$60.77
+    book staleness p90     10.1s         63.0s
+    near-expiry fallback     260           759
+
+    paired delta  +$8.58   95% CI [-$33.01, +$42.84]   two-sided p=0.62
+    sign test     31/49 days better, two-sided p=0.085
+
+**Not significant; stays 0.0.** The per-exit mechanism replicates at 60 days
+(maker exits nearly double their average, fewer of them, more ride to
+settlement), and so does the known cost (maker share 54% → 36%, below the ~65%
+live break-even; `time_forced_no` and `misprice_failed` both grow). Net, the
+two wash inside the noise.
+
+Fidelity caveat on the treated arm: holding longer pushes it into the
+near-expiry window, where the replay serves fallback books — fallback use
+triples and p90 book staleness goes 10s → 63s. Part of its extra
+`expired_settled` / maker profit is priced off staler books than the baseline,
+so the +$8.58 is if anything optimistic. Only one floor was run at full length,
+so no max-statistic correction applies; 0.25 was abandoned mid-run, behind
+baseline at 09-01. Re-test at 80+ days alongside `#no_target_price`, which is
+the same thesis.
+
 ## NO_EDGE_GONE_MIN_GAIN
 
 **0.0 as of 2026-08-28** (0.15 for the two days between). `edge_gone` fires on
