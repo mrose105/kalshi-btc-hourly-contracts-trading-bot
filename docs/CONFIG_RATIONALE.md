@@ -780,6 +780,19 @@ Settled by the spot rule, which flatters holding into the close (see
 positions to expiry, so this result is also biased toward the floor; re-run
 on official settlement before quoting it.
 
+**Re-run on official settlement, 2026-10-16** (`.replay_out/off_f015.*` vs
+`off_base.*`): baseline +$32.44, floor 0.15 +$40.78, delta **+$8.34**, 95% CI
+[-$32.94, +$42.45], two-sided p=0.63; sign test **32/48, p=0.029**. Settlement
+barely moved it: the spot rule disagreed on only 1 of 64 settled positions.
+
+Unlike every hold-longer variant, the shape is broad, not three lucky days:
+median day +$0.655, 10%-trimmed +$0.506, best three days +$9.79 against
+-$1.45 for the rest. Risk does not rise either: daily SD 3.90 → 4.12, worst
+5-day run -$16.15 → -$13.54. Still 0.0. The day-bootstrap spans zero, and
+the sign test is uncorrected for the other treatments run the same session
+(hold, hold+stop, the maker-entry grid). Of the "ride toward $1" variants it is
+the strongest candidate so far.
+
 ## NO_EDGE_GONE_MIN_GAIN
 
 **0.0 as of 2026-08-28** (0.15 for the two days between). `edge_gone` fires on
