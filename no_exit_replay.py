@@ -381,6 +381,72 @@ class ReplayPortfolio(Portfolio):
 # ─────────────────────────────────────────────────────────────
 # DRIVER
 # ─────────────────────────────────────────────────────────────
+class OfficialSettlements:
+    """Kalshi's own result for each settled contract, cached beside the
+    recordings.
+
+    WHY NOT RECORDED SPOT. The replay used to settle a position from recorded
+    spot at close_time. Kalshi settles on its index, averaged into the close,
+    and the two disagree exactly where it matters: near a band edge at expiry.
+    Measured 2026-10-15 over the 42 baseline positions dumped by
+    time_forced_no — the ones still near the band at the buzzer — holding them
+    was worth -$46.86 under the spot rule and -$78.50 under Kalshi's official
+    results. The spot rule agreed on 45/46 positions that rode to expiry
+    untroubled, which is why it looked fine. Any treatment that holds more
+    positions into the close was being flattered by it.
+
+    Fetched lazily, one contract at a time (the event-level listing is large
+    enough that the proxy truncates it), and cached so every later run is
+    offline. A failed lookup falls back to the spot rule and is COUNTED, so a
+    run that leaned on the fallback says so.
+    """
+
+    URL = "https://api.elections.kalshi.com/trade-api/v2/markets/{}"
+
+    def __init__(self, path: str, enabled: bool = True) -> None:
+        self.path = path
+        self.enabled = enabled
+        self.cache: dict[str, str] = {}
+        self.official = self.fallback = self.disagree = 0
+        self._dirty = False
+        try:
+            with open(path) as fh:
+                self.cache = json.load(fh)
+        except (OSError, ValueError):
+            self.cache = {}
+
+    def result(self, ticker: str) -> str | None:
+        """'yes' / 'no', or None when Kalshi's result is unavailable."""
+        if not self.enabled:
+            return None
+        if ticker in self.cache:
+            return self.cache[ticker]
+        import urllib.request
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(self.URL.format(ticker),
+                                            timeout=15) as r:
+                    m = json.load(r).get("market") or {}
+                res = m.get("result")
+                if res in ("yes", "no"):
+                    self.cache[ticker] = res
+                    self._dirty = True
+                    return res
+                return None                     # not settled yet
+            except Exception:
+                _wall.sleep(1 + attempt)
+        return None
+
+    def save(self) -> None:
+        if not self._dirty:
+            return
+        tmp = self.path + ".tmp"
+        with open(tmp, "w") as fh:
+            json.dump(self.cache, fh)
+        import os
+        os.replace(tmp, self.path)
+
+
 def recordings_dir() -> str:
     """Where this instrument's recordings live.
 
@@ -450,8 +516,13 @@ def spot_at(ts: list[float], sp: list[float], when: float,
     return best if bestd <= tolerance else None
 
 
-def run(start: str, end: str, capital: float, verbose: bool) -> dict:
+def run(start: str, end: str, capital: float, verbose: bool,
+        spot_settle: bool = False) -> dict:
     install_sim_clock()
+    import os
+    settlements = OfficialSettlements(
+        os.path.join(recordings_dir(), "official_settlements.json"),
+        enabled=not spot_settle)
 
     uni_paths = daterange_paths("universe", start, end)
     bk_paths = daterange_paths("books", start, end)
@@ -611,11 +682,21 @@ def run(start: str, end: str, capital: float, verbose: bool) -> dict:
             except Exception:
                 continue
             ss = spot_at(s_ts, s_sp, close_epoch)
-            if ss is None:
+            c = pos["contract"]
+            spot_yes = (None if ss is None
+                        else float(c["low"]) <= ss < float(c["high"]))
+            official = settlements.result(tk)
+            if official is not None:
+                yes_won = official == "yes"
+                settlements.official += 1
+                if spot_yes is not None and spot_yes != yes_won:
+                    settlements.disagree += 1
+            elif spot_yes is None:
                 pf.positions.pop(tk, None)      # unresolvable, drop uncounted
                 continue
-            c = pos["contract"]
-            yes_won = float(c["low"]) <= ss < float(c["high"])
+            else:
+                yes_won = spot_yes
+                settlements.fallback += 1
             with contextlib.redirect_stdout(sink):
                 pf.settle_paper_position(tk, 0.0 if yes_won else 1.0)
 
@@ -655,9 +736,10 @@ def run(start: str, end: str, capital: float, verbose: bool) -> dict:
                 print(f"  [{now:%m-%d %H:%M}] BUY_NO {sig['ticker'][-18:]} "
                       f"true={float(sig.get('true_prob') or 0):.0%}")
 
+    settlements.save()
     return {
         "entries": entries, "portfolio": pf, "client": client,
-        "ticks": n_ticks,
+        "ticks": n_ticks, "settlements": settlements,
     }
 
 
@@ -711,6 +793,11 @@ def report(res: dict, capital: float, dump: str | None = None) -> None:
     print(f"  Exits with no recorded book: {pf.no_book_events}")
     print(f"  Near-expiry book fallback:   {res['client'].served} served, "
           f"{res['client'].unserved} unserved")
+    st = res.get("settlements")
+    if st is not None:
+        print(f"  Settled by Kalshi result:     {st.official}  "
+              f"(spot rule would disagree on {st.disagree}); "
+              f"spot fallback {st.fallback}")
     if sells:
         wins = [r for r in sells if (r["pnl"] or 0) > 0]
         print(f"  Round trips:        {len(sells)}   win rate {len(wins)/len(sells):.1%}")
@@ -756,11 +843,22 @@ def _stats(pf: "ReplayPortfolio", capital: float,
             buys.setdefault(r["ticker"], []).append(r)
         elif r["action"] == "sell":
             b = buys.get(r["ticker"]) or None
-            entry_fee = b.pop(0)["fee"] if b else 0.0
+            br = b.pop(0) if b else {}
+            entry_fee = br.get("fee", 0.0)
             trips.append({
                 "day": r["t"].date(),
                 "net": (r["pnl"] or 0.0) - entry_fee - r.get("fee", 0.0),
                 "reason": r.get("reason") or "",
+                # Enough to find the entry again in the recorded books, for
+                # studies that ask "what if this entry had been done
+                # differently" (maker_entry_study.py) without re-running here.
+                "ticker": r["ticker"],
+                "entry_t": br["t"].isoformat() if br.get("t") else None,
+                "entry_px": br.get("price"),
+                "entry_fee": entry_fee,
+                "exit_t": r["t"].isoformat(),
+                "exit_px": r.get("price"),
+                "count": r.get("count"),
                 **(r.get("ctx") or {}),
             })
     if not trips:
@@ -874,6 +972,9 @@ def main() -> None:
                          "where --edge-gone-min-gain moves the TRIGGER)")
     ap.add_argument("--time-forced-hours", type=float, default=None,
                     help="override TIME_FORCED_NO_HOURS; <=0 holds to settlement")
+    ap.add_argument("--spot-settle", action="store_true",
+                    help="settle from recorded spot at close instead of "
+                         "Kalshi's official result (the pre-2026-10-15 rule)")
     ap.add_argument("--verbose", action="store_true")
     ap.add_argument("--dump-days", default=None,
                     help="write per-day net P&L to this JSON, for paired_delta.py")
@@ -902,7 +1003,8 @@ def main() -> None:
     print(f"  NO_EDGE_GONE_MIN_GAIN={C.NO_EDGE_GONE_MIN_GAIN}  "
           f"MAKER_EXIT_FLOOR_GAIN={C.MAKER_EXIT_FLOOR_GAIN}  "
           f"NO_TARGET_PRICE={getattr(C, 'NO_TARGET_PRICE', None)}")
-    res = run(args.start, args.end, args.capital, args.verbose)
+    res = run(args.start, args.end, args.capital, args.verbose,
+              spot_settle=args.spot_settle)
     report(res, args.capital, args.dump_days)
 
 
