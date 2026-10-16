@@ -775,6 +775,11 @@ so no max-statistic correction applies; 0.25 was abandoned mid-run, behind
 baseline at 09-01. Re-test at 80+ days alongside `#no_target_price`, which is
 the same thesis.
 
+Settled by the spot rule, which flatters holding into the close (see
+`#time_forced_no_hours`, 2026-10-15 block). The treated arm held more
+positions to expiry, so this result is also biased toward the floor; re-run
+on official settlement before quoting it.
+
 ## NO_EDGE_GONE_MIN_GAIN
 
 **0.0 as of 2026-08-28** (0.15 for the two days between). `edge_gone` fires on
@@ -1935,6 +1940,39 @@ excludes it, so this sample contains none.
 
 Stays at `0.03` (1.8 minutes). Disabling it looks like a large win and does not
 survive inspection.
+
+### 2026-10-15 — re-measured on Kalshi's official settlement (commit fe83aac)
+
+Everything below this block was settled by the replay from **recorded spot at
+close_time**. Kalshi settles on its averaged index, and the two disagree near a
+band edge — which is exactly where a buzzer-dumped position sits. On the 42
+baseline `time_forced_no` positions, holding to expiry was worth -$46.86 under
+the spot rule and **-$78.50** under the official results: the buzzer dump beats
+holding there, the opposite of the original finding. The replay now settles on
+official results (cached in `recordings/official_settlements.json`).
+
+08-12..10-14, 54 day-clusters, official settlement throughout:
+
+| | entries | net | fees | daily SD | worst day | worst 5 days |
+|---|---|---|---|---|---|---|
+| current ladder | 245 | **+$32.44** | $39.30 | $3.90 | -$11.92 | -$16.15 |
+| hold, catastrophe floor only¹ | 226 | +$63.72 | $29.64 | $8.12 | -$21.71 | -$42.20 |
+| hold, stop kept² | 225 | +$70.62 | $33.85 | $8.02 | -$22.47 | -$53.75 |
+
+¹ `--edge-gone-ratio 0 --no-stop 9 --time-forced-hours 0`
+² `--edge-gone-ratio 0 --time-forced-hours 0`
+
+    hold vs ladder        +$31.28  95% CI [-$75, +$140]  p=0.56  32/53 days
+    hold+stop vs ladder   +$38.18  95% CI [-$70, +$145]  p=0.48  32/53 days
+
+**Not shipped.** Both point estimates are positive and neither is close to
+significant, and the shape is the familiar one: the three best days are
++$53 / +$53 and the other 51 days sum to -$22 / -$15. Risk roughly doubles
+(daily SD 3.9 → 8.0, worst 5-day run -$16 → -$43/-$54). Holding also costs
+~20 entries, because a held position keeps its slot and its cash.
+
+Note the baseline itself moved: the current ladder is +$32.44 on official
+settlement, not the +$20.22 the spot rule reported.
 
 ### The headline
 
