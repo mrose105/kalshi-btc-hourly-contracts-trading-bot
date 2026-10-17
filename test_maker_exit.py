@@ -219,6 +219,10 @@ def sellable(book, count=10, entry=0.80, rest=None):
 
 
 # A PROFIT exit rests: no fill, no fee, position still open, order recorded.
+# Pinned to the at-the-bid rule: the floor has its own section below, and the
+# shipped value is a trial setting this check must not depend on.
+_floor_shipped = getattr(C, "MAKER_EXIT_FLOOR_GAIN", 0.0)
+C.MAKER_EXIT_FLOOR_GAIN = 0.0
 s = sellable({"no": [[86.0, "200"]], "yes": []})
 out = s.sell("T", 0.86, reason="edge_gone")
 check("a profit exit rests instead of selling", out is False and "T" in s.positions)
@@ -266,10 +270,13 @@ check("MAKER_EXIT_TICKS_INSIDE is a small positive tick count",
 # resting during the ride and the position falls through to time_forced_no,
 # crossing a thin buzzer book. This raises the resting price instead, so an
 # order is on the book the whole way up.
-check("MAKER_EXIT_FLOOR_GAIN defaults to off",
-      getattr(C, "MAKER_EXIT_FLOOR_GAIN", None) == 0.0,
-      f"got {getattr(C, 'MAKER_EXIT_FLOOR_GAIN', None)} — this ships inert "
-      "until measured")
+# Shipped inert at 0.0 until measured; set to 0.15 as a PAPER trial on
+# 2026-10-16 after the official-settlement re-run (CONFIG_RATIONALE). The guard
+# is now a range, not a value: anything past 0.25 is in the regime where maker
+# share collapses and was never measured.
+check("MAKER_EXIT_FLOOR_GAIN is within the measured range",
+      0.0 <= _floor_shipped <= 0.25,
+      f"got {_floor_shipped}")
 
 # Off: exactly one tick inside the bid, i.e. today's behaviour.
 C.MAKER_EXIT_FLOOR_GAIN = 0.0

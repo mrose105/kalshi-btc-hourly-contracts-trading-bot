@@ -693,7 +693,10 @@ BACKTEST_INTEGRITY.md section 4 and QUANT_STANDARDS_AUDIT.md section 1d.
 
 ## MAKER_EXIT_FLOOR_GAIN
 
-**0.0 (inert) as of 2026-10-15.** Rest profit exits no lower than
+**0.15 as a PAPER TRIAL from 2026-10-16** (was 0.0, inert, 2026-10-15) — see
+the official-settlement re-run at the end of this section. Watch the live maker
+share and the `time_forced_no` count; revert to 0.0 if `time_forced_no` grows
+while maker profit does not. Rest profit exits no lower than
 `entry × (1 + x)`; 0.0 keeps the historical behaviour of resting one tick inside
 the standing bid.
 
