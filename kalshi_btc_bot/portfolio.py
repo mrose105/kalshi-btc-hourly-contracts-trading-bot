@@ -1159,6 +1159,8 @@ class Portfolio:
                     self.real_port += cost
             except Exception as e:
                 print(f"  ❌ BUY NO: {e}")
+                print(f"     payload: "
+                      f"{self.order_payload(ticker, 'buy', 'no', count, no_cost)}")
                 return False
 
         with self.lock:

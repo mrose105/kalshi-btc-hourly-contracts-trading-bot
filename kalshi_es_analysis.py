@@ -196,7 +196,13 @@ class KalshiClient:
         else:
             resp = self.session.request(method, url_with_params, headers=headers)
 
-        resp.raise_for_status()
+        if not resp.ok:
+            import requests
+            # Keep Kalshi's error body: a bare "400 Bad Request" hid why every
+            # live order was rejected on 2026-10-21/22.
+            raise requests.HTTPError(
+                f"{resp.status_code} {resp.reason} for {method.upper()} {path}: "
+                f"{resp.text[:500]}", response=resp)
         return resp.json()
 
     def get_market(self, ticker: str) -> dict:
