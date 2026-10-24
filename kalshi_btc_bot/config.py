@@ -1,7 +1,7 @@
 # ─────────────────────────────────────────────
 # MODE — switch here before running
 # ─────────────────────────────────────────────
-PAPER_TRADING               = False                            # True = paper mode (no real orders), False = live trading
+PAPER_TRADING               = True                             # True = paper mode (no real orders), False = live trading
 PAPER_CAPITAL               = 500.00                           # simulated capital for paper mode  → docs/CONFIG_RATIONALE.md#paper_capital
 
 # ─────────────────────────────────────────────
