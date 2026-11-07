@@ -693,10 +693,24 @@ BACKTEST_INTEGRITY.md section 4 and QUANT_STANDARDS_AUDIT.md section 1d.
 
 ## MAKER_EXIT_FLOOR_GAIN
 
-**0.15 as a PAPER TRIAL from 2026-10-16** (was 0.0, inert, 2026-10-15) — see
-the official-settlement re-run at the end of this section. Watch the live maker
-share and the `time_forced_no` count; revert to 0.0 if `time_forced_no` grows
-while maker profit does not. Rest profit exits no lower than
+**0.0 — the 72-day re-test (2026-11-06) rejects both 0.10 and 0.15.** The paper
+trial at 0.15 ran 2026-10-16..10-21 and ended at go-live.
+
+| Floor | Net (08-12..10-23, official settlement, $500) | Δ vs 0.0 | Paired p | Sign test | `time_forced_no` | Maker exits | Near-expiry fallback books |
+|---|---|---|---|---|---|---|---|
+| 0.0  | **+$26.55** | — | — | — | 46 (−$69.08) | 138 (avg +$0.78) | 266 |
+| 0.10 | +$19.41 | −$7.14, CI [−$46, +$24] | 0.74 | 33/48 better, p=0.013 | 57 (−$85.12) | 116 (avg +$1.12) | 325 |
+| 0.15 | +$15.97 | −$10.58, CI [−$59, +$31] | 0.67 | 34/55 better, p=0.10 | 65 (−$85.87) | 91 (avg +$1.43) | 768 |
+
+The shape is the one the trial was watching for: the floor wins a little on most
+days (sign test) and loses more on the few days the NO never reaches the higher
+rest — those fall through to `time_forced_no`, and holding longer adds stops
+(`misprice_failed` 17 → 20 → 23). The extra 18 days flipped 0.15 from +$8.34
+(54 days) to −$10.58, so the earlier result was window luck. Fallback-book use
+rises with the floor, which flatters the treated arms, so the true gap is if
+anything wider.
+
+Rest profit exits no lower than
 `entry × (1 + x)`; 0.0 keeps the historical behaviour of resting one tick inside
 the standing bid.
 

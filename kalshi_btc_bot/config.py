@@ -30,7 +30,7 @@ EXIT_RETRY_COOLDOWN         = 10                               # seconds to wait
 # ---------------------------------------------------------------------------
 MAKER_EXIT_ENABLED          = True                             # rest PROFIT exits at a limit; stops always cross  → docs/CONFIG_RATIONALE.md#maker_exit_enabled
 MAKER_EXIT_TICKS_INSIDE     = 1                                # ticks better than the standing bid to rest at
-MAKER_EXIT_FLOOR_GAIN       = 0.0                              # paper trial 10-16..10-21 ended at go-live — rest no lower than entry×(1+x); 0 = at the bid  → docs/CONFIG_RATIONALE.md#maker_exit_floor_gain
+MAKER_EXIT_FLOOR_GAIN       = 0.0                              # 0.10/0.15 rejected on 72 days (2026-11-06) — rest no lower than entry×(1+x); 0 = at the bid  → docs/CONFIG_RATIONALE.md#maker_exit_floor_gain
 MAKER_EXIT_REASONS = frozenset({                               # ALLOWLIST: only these may rest. Anything else crosses  → docs/CONFIG_RATIONALE.md#maker_exit_reasons
     "misprice_captured", "edge_gone", "gamma_lock", "peak_giveback",
     "scalp_lock", "momentum_locked", "profit_extracted", "snipe_lock",
