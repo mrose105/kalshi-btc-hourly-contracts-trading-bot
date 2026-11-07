@@ -1143,6 +1143,16 @@ working a ladder that has already moved.
 
 ## BOUNDARY_NO_MIN_NET_EDGE
 
+**Loosening to 0.03 is significantly worse (2026-11-07).** 72-day paired replay,
+08-12..10-23, official settlement, $500: 430 entries vs 262, net **−$38.79 vs
++$26.55**, Δ −$65.37, CI [−$113, −$20], **p=0.004** — the first significant
+result in this file's replay series. Gross margin collapses 3.03% → 0.59% of
+notional while fees only fall to 1.70%; `time_forced_no` doubles (46 → 96). A
+gate funnel over the same window (every contract on the right side of spot,
+110,118 distinct ticker-minutes, 983 pass all gates) has net edge as the SOLE
+blocker on 2,008 and |z| on 2,272 — so these two gates do bind, but what they
+remove loses money. Stays 0.04.
+
 **0.05 -> 0.04, measured 2026-08-30.** The old bar was rejecting trades by
 fractions of a cent on the fresh quote — observed live skipping net edge
 $0.043 and $0.042 against a $0.050 bar, twice in three seconds on the same
@@ -1919,6 +1929,11 @@ Fees at 1.83% remain larger than gross edge at 1.66% of notional.
 ## BOUNDARY_NO_ZSCORE_MIN (re-tested 2026-09-27)
 
 Stays at `1.00`. Raising it does not survive correction.
+
+**Lowering it to 0.8 also loses (2026-11-07).** 72-day paired replay,
+08-12..10-23, official settlement: 309 entries vs 262, net +$15.53 vs +$26.55,
+Δ −$10.34, CI [−$42, +$18], p=0.51. Gross margin 3.03% → 2.46%;
+`time_forced_no` 46 → 57. See BOUNDARY_NO_MIN_NET_EDGE for the gate funnel.
 
 Sliced 194 replay round trips (08-12..09-26) by |z| at entry. The best-looking
 cut, |z| in [2.0, 2.5), is +$16.68 on 33 trips (+$0.505/trip) at an uncorrected
