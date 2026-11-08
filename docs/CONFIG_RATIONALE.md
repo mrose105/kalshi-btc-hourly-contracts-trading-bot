@@ -1145,8 +1145,10 @@ working a ladder that has already moved.
 
 **Loosening to 0.03 is significantly worse (2026-11-07).** 72-day paired replay,
 08-12..10-23, official settlement, $500: 430 entries vs 262, net **−$38.79 vs
-+$26.55**, Δ −$65.37, CI [−$113, −$20], **p=0.004** — the first significant
-result in this file's replay series. Gross margin collapses 3.03% → 0.59% of
++$26.55**, Δ −$65.37, CI [−$113, −$20], **p=0.004** — the only paired
+replay P&L delta here whose bootstrap CI excludes zero; it is not the first
+significant result overall (the delayed-stop CI and maker-exit sign test came
+earlier), and it is full-sample, not out of sample. Gross margin collapses 3.03% → 0.59% of
 notional while fees only fall to 1.70%; `time_forced_no` doubles (46 → 96). A
 gate funnel over the same window (every contract on the right side of spot,
 110,118 distinct ticker-minutes, 983 pass all gates) has net edge as the SOLE
@@ -1928,7 +1930,13 @@ Fees at 1.83% remain larger than gross edge at 1.66% of notional.
 
 ## BOUNDARY_NO_ZSCORE_MIN (re-tested 2026-09-27)
 
-Stays at `1.00`. Raising it does not survive correction.
+Raising it above `1.00` does not survive correction.
+
+**PAPER TRIAL at 0.80 from 2026-11-08, for trade count, not profit.** Reset to
+1.00 before any live run. The 57 trades only 0.80 admits were −$0.63 net
+(ROC −0.13%, CI [−$31, +$27], p=0.99); the −$10 below is the 10 baseline trades
+worth +$8.31 that they displace. Forward tests of the 1.00 baseline must now set
+the value explicitly, since replay reads this constant.
 
 **Lowering it to 0.8 also loses (2026-11-07).** 72-day paired replay,
 08-12..10-23, official settlement: 309 entries vs 262, net +$15.53 vs +$26.55,

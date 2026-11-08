@@ -188,7 +188,7 @@ ENABLE_BOUNDARY_NO          = True                             # docs/CONFIG_RAT
 # IF YOU DO REVERT (only between runs, never during one):
 #     BOUNDARY_NO_ZSCORE_MIN 1.40, BOUNDARY_NO_HOURS 0.08 / 0.30.
 # ---------------------------------------------------------------------------
-BOUNDARY_NO_ZSCORE_MIN      = 1.00                             # WIDENED (was 1.40)  → docs/CONFIG_RATIONALE.md#widened_for_exit_testing
+BOUNDARY_NO_ZSCORE_MIN      = 0.80                             # PAPER TRIAL from 2026-11-08 (was 1.00); reset before live  → docs/CONFIG_RATIONALE.md#boundary_no_zscore_min-re-tested-2026-09-27
 BOUNDARY_NO_OTM_MIN         = _INST.boundary_no_otm_min        # unchanged — widening it bought 0 extra expiries/day
 BOUNDARY_NO_OTM_MAX         = _INST.boundary_no_otm_max        # small buffer — not right at the current boundary
 BOUNDARY_NO_OVERPRICING_MIN = 1.25                             # raising this selected for model error  → docs/CONFIG_RATIONALE.md#boundary_no_overpricing_min
