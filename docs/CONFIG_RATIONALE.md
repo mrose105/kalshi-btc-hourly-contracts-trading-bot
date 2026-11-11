@@ -1932,8 +1932,13 @@ Fees at 1.83% remain larger than gross edge at 1.66% of notional.
 
 Raising it above `1.00` does not survive correction.
 
-**PAPER TRIAL at 0.80 from 2026-11-08, for trade count, not profit.** Reset to
-1.00 before any live run. The 57 trades only 0.80 admits were −$0.63 net
+**Back to 1.00 on 2026-11-11, ending the 0.80 paper trial.** The trial ran
+2026-11-08..11-11, too short to judge on its own. On the 72-day replay 0.80 nets +$15.69 against +$26.71 at
+1.00, with fewer up days (35/63 vs 38/62), fewer positive 7-day windows (60% vs
+69%) and a deeper drawdown (−$19.04 vs −$16.15).
+
+**PAPER TRIAL at 0.80 from 2026-11-08, for trade count, not profit** (ended,
+see above). Reset to 1.00 before any live run. The 57 trades only 0.80 admits were −$0.63 net
 (ROC −0.13%, CI [−$31, +$27], p=0.99); the −$10 below is the 10 baseline trades
 worth +$8.31 that they displace. Forward tests of the 1.00 baseline must now set
 the value explicitly, since replay reads this constant.
