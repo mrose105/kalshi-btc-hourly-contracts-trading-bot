@@ -526,6 +526,15 @@ class PositionManager:
                       f"{'✅' if itm else '❌'} dist={dist:+.0f} "
                       f"{rep_str} {mins_left:.0f}m left{snipe_tag}")
 
+            # WING HOLD-TO-SETTLE (paper trial). A wing skips the whole YES
+            # ladder — profit locks AND stops — and resolves at expiry through
+            # the settlement path above. Measured on the wings bought so far,
+            # holding was -7.4c/contract vs -2.1c sold (p=0.42); this trial
+            # collects forward evidence. See CONFIG_RATIONALE#wing_hold_to_settle.
+            if (getattr(_C, "WING_HOLD_TO_SETTLE", False)
+                    and (pos.get("contract") or {}).get("signal") == "WING"):
+                continue
+
             # SNIPE positions skip most early profit-lock/stop tiers by design —
             # those exist to protect ordinary trades, but a snipe's whole thesis
             # is riding a cheap entry to a 1000%+ payout. Fixed % stops defeat

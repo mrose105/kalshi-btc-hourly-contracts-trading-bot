@@ -204,6 +204,7 @@ BOUNDARY_NO_MIN_NET_EDGE    = 0.04                             # minimum ABSOLUT
 WING_ENABLED                = True                             # PAPER OBSERVATION ONLY — edge measured NEGATIVE  → docs/CONFIG_RATIONALE.md#wing_enabled
 WING_SIZE_RATIO             = 1.0                              # wing contracts as a multiple of the NO leg
 WING_MIN_EDGE               = None                             # wing-only edge floor; None = use MIN_EDGE  → docs/CONFIG_RATIONALE.md#wing_min_edge
+WING_HOLD_TO_SETTLE         = True                             # PAPER TRIAL from 2026-11-12: wings skip every exit and settle  → docs/CONFIG_RATIONALE.md#wing_hold_to_settle
 
 # ---------------------------------------------------------------------------
 # Shadow recorder — price the looser gate set, do not trade it

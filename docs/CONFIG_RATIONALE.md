@@ -1739,6 +1739,28 @@ Prior state: OFF since 2026-08-28 (`aa53649`), after being committed live by
 accident on the retracted analysis. Do not let that happen twice — this flag is
 now deliberately on, and the reason is above.
 
+## WING_HOLD_TO_SETTLE
+
+**PAPER TRIAL from 2026-11-12, at the user's request.** When True, a position
+whose entry signal is `WING` skips the entire YES exit ladder (gamma_lock,
+peak_giveback, scalp/momentum/strong locks, near_settlement, mega, time exit,
+boundary_risk, stops) and resolves at expiry through the settlement path. NO
+legs are untouched. The replay does not model wings, so backtests are unchanged.
+
+The evidence going in does NOT favour it (official settlement, 2026-11-08):
+
+- Actual paper wings, 23 settled: sold −2.1c/contract, held −7.4c; held minus
+  sold −$13.48 at 11 contracts, p=0.42. The 18 sold at a profit averaged
+  $0.387 and finished YES 27.8%: holding them would have been −$18.53, p=0.30.
+- 159 rebuilt wings over 72 days: never taking profit (stop kept) +$2.05 vs
+  current, CI [−$98, +$102], p=0.98.
+
+Why run it anyway: 23 wings over 13 days is thin, and wings are paper-only with
+a negative measured edge, so the trial costs no real money. Judge it after ~60
+held wings, paired against what the ladder would have sold at (the `marks`
+stream still records the bid). Turn it off if held wings keep finishing YES
+less often than their mid-hold bid.
+
 ## DRIFT_REVERTING_COEF
 
 **0.0 as of 2026-09-01 — the term is OFF.** Was a hardcoded 0.15 in
