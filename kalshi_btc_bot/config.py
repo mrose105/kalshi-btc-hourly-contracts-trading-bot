@@ -24,7 +24,8 @@ STRIKE_CLUSTER_DIST         = _INST.strike_cluster_dist        # skip a new entr
 SESSION_STOP_PCT            = 0.03                             # stop NEW entries if down 3% (was 0.05)
 MIN_CASH_FLOOR              = 0.25                             # never trade with less than $0.25
 UNTRACKED_EXPOSURE_LIMIT    = 0.25                             # block new trades if live exposure exceeds tracked  → docs/CONFIG_RATIONALE.md#untracked_exposure_limit
-EXIT_RETRY_COOLDOWN         = 10                               # seconds to wait before retrying an unfilled live exit
+SETTLE_RESULT_WAIT_SECS     = 1800                             # paper settles on Kalshi's result; fall back to spot only after this  → docs/CONFIG_RATIONALE.md#settle_result_wait_secs
+EXIT_RETRY_COOLDOWN         = 10                              # seconds to wait before retrying an unfilled live exit
 # ---------------------------------------------------------------------------
 # Maker exits — rest profit exits instead of crossing
 # ---------------------------------------------------------------------------

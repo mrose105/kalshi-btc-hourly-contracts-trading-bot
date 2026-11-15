@@ -46,6 +46,30 @@ dead positions, locking out a genuinely better ATM entry.
 
 block new trades if live exposure exceeds tracked exposure by this much
 
+## SETTLE_RESULT_WAIT_SECS
+
+Paper positions that ride to expiry now settle on **Kalshi's own `result`**
+(`/markets/{ticker}`), not on `is_in_money(spot)`. The old rule read the bot's
+spot at whatever moment it noticed the market had finalized, often a minute or
+more after close. Kalshi settles on its index averaged over the last 60s.
+
+2026-11-15 KXBTC-26NOV1506-B65550: a YES wing, official value $65,546.60 inside
+[65,500, 65,600), result YES, book bidding $0.98 at close. The bot read spot at
+11:01:17, a minute later and outside the band, and booked a $0 loss: -$3.74
+instead of +$7.26.
+
+Audit of all 35 paper `expired_settled` rows in trades.csv (2026-07-07..11-15)
+against official results: **2 booked the wrong way.** 2026-07-23 B65450 YES x56
+was booked a $1.00 win but settled NO (+$56 overstated), and the 11-15 wing
+(-$11 understated). Net: paper history overstated by $45; booked -$1,214.50,
+official -$1,259.50. The replay was already on official results (fe83aac), so
+paper and replay scored settlements differently until this fix.
+
+While the result is unpublished the position waits. After this many seconds
+from the first settled sighting it falls back to spot and logs a warning, so an
+API outage cannot strand a position forever. 1800s: Kalshi publishes within
+minutes, and a short fallback would bring the bug back.
+
 ## EXIT_VALIDATE_BOOK
 
 **Added 2026-09-14 at True.** The exit ladder now prices

@@ -81,6 +81,59 @@ def test_a_genuinely_expired_market_still_closes_out():
     assert status in settled or expired, "an expired position must close out"
 
 
+def test_paper_settles_on_kalshis_result_not_our_spot():
+    """2026-11-15 KXBTC-26NOV1506-B65550: official $65,546.60, result YES, but
+    the bot read spot a minute after close (outside the band) and booked $0."""
+    i = SRC.index("if status in _SETTLED or _expired:")
+    block = SRC[i:i + 2500]
+    assert "self._official_result(ticker)" in block
+    assert 'yes_won = (res == "yes")' in block
+    assert "won   = (not yes_won) if is_no else yes_won" in block
+
+
+def _pm(response):
+    from kalshi_btc_bot.positions import PositionManager
+
+    class _Client:
+        calls = 0
+        def _request(self, method, path, timeout=None):
+            _Client.calls += 1
+            if isinstance(response, Exception):
+                raise response
+            return {"market": response}
+
+    pm = PositionManager.__new__(PositionManager)
+    pm.client = _Client()
+    pm._settle_wait = {}
+    return pm, _Client
+
+
+def test_official_result_reads_yes_and_no():
+    for want in ("yes", "no"):
+        pm, _ = _pm({"result": want, "status": "finalized"})
+        assert pm._official_result("T") == want
+
+
+def test_official_result_is_none_until_published():
+    pm, _ = _pm({"result": "", "status": "closed"})
+    assert pm._official_result("T") is None
+    pm, _ = _pm(RuntimeError("network down"))
+    assert pm._official_result("T") is None
+
+
+def test_official_result_is_throttled():
+    """The position loop runs every 2s; one direct fetch per 10s per ticker."""
+    pm, client = _pm({"result": ""})
+    pm._official_result("T"); pm._official_result("T"); pm._official_result("T")
+    assert client.calls == 1
+
+
+def test_spot_fallback_is_bounded():
+    import kalshi_btc_bot.config as C
+    assert C.SETTLE_RESULT_WAIT_SECS >= 300, (
+        "falling back to spot quickly reintroduces the bug")
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

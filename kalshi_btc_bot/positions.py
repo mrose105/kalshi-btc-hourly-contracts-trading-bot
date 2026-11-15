@@ -46,6 +46,36 @@ class PositionManager:
         # arm/fire block in manage() for why the stop is delayed rather than
         # immediate.
         self._stop_armed: dict = {}
+        # ticker -> (epoch first seen settled, epoch of last result fetch).
+        # See _official_result and the settlement branch in manage().
+        self._settle_wait: dict = {}
+
+    RESULT_REFETCH_SECS = 10.0
+
+    def _official_result(self, ticker):
+        """Kalshi's own outcome for a market: "yes", "no", or None if not out yet.
+
+        Paper settlement used to book win/loss from is_in_money(OUR spot) at
+        the moment the bot noticed the market had finalized — often a minute or
+        more after close, and never Kalshi's index (an average over the final
+        60s). 2026-11-15 KXBTC-26NOV1506-B65550: official value $65,546.60
+        inside [65,500, 65,600), result YES, book bidding $0.98 at close — the
+        bot read spot a minute later, outside the band, and booked a $0 loss.
+        Throttled to one direct fetch per RESULT_REFETCH_SECS per ticker.
+        """
+        now = time.time()
+        first, last = self._settle_wait.get(ticker, (now, 0.0))
+        if now - last < self.RESULT_REFETCH_SECS:
+            self._settle_wait[ticker] = (first, last)
+            return None
+        self._settle_wait[ticker] = (first, now)
+        try:
+            m   = self.client._request("GET", f"/markets/{ticker}", timeout=8)
+            mkt = m.get("market", m) or {}
+            res = str(mkt.get("result") or "").strip().lower()
+        except Exception:
+            return None
+        return res if res in ("yes", "no") else None
 
     def get_price(self, ticker):
         """Live (bid, ask, close_time, status) for one position.
@@ -194,8 +224,24 @@ class PositionManager:
             if status in _SETTLED or _expired:
                 itm_flag = is_in_money(pos["contract"], spot)
                 if _C.PAPER_TRADING:
+                    # OFFICIAL RESULT, not our spot. See _official_result. Wait
+                    # while Kalshi has not published it; only after
+                    # SETTLE_RESULT_WAIT_SECS fall back to spot, loudly, so an
+                    # API outage cannot strand a position forever.
+                    res = self._official_result(ticker)
+                    if res is None:
+                        first = self._settle_wait.get(ticker, (time.time(), 0))[0]
+                        if time.time() - first < _C.SETTLE_RESULT_WAIT_SECS:
+                            continue
+                        print(f"  ⚠️  no official result for {ticker} after "
+                              f"{_C.SETTLE_RESULT_WAIT_SECS:.0f}s — settling "
+                              f"from spot ${spot:,.2f} (ITM={itm_flag})")
+                        yes_won = itm_flag
+                    else:
+                        yes_won = (res == "yes")
+                    self._settle_wait.pop(ticker, None)
                     is_no = pos.get("is_no", False)
-                    won   = (not itm_flag) if is_no else itm_flag
+                    won   = (not yes_won) if is_no else yes_won
                     # settle_paper_position() logs the outcome AND removes the
                     # position — no separate print() needed here.
                     self.portfolio.settle_paper_position(
