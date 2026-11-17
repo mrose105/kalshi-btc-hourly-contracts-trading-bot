@@ -1654,6 +1654,14 @@ Cost: up to N extra orderbook requests per RECORD_BOOK_INTERVAL (10 per 5s,
 ~2/s), on the recorder thread, never on the trading path. A band count rather
 than a dollar range so it is instrument-neutral.
 
+**BOOK_RECORD_WORKERS = 4.** Fetched one at a time, ~13 tickers made each cycle
+~13s, and the loop then waited a further RECORD_BOOK_INTERVAL, so every ticker
+— held positions included — was sampled only every ~18s (measured live
+2026-11-17). Replays price exits off the most recent recorded book, so that
+staleness flows straight into replay fills. The fetches now run on 4 workers
+(held positions first) and the book thread waits only the remainder of its
+interval. Same request count, ~2.6/s; 1 restores sequential fetching.
+
 The same change records a held position's real hours-to-close; it used to be a
 hard 0.0 whenever the position was outside the visible ladder (0.6% of rows,
 concentrated in the final minutes).

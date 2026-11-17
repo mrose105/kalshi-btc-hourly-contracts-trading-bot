@@ -45,6 +45,20 @@ def test_held_positions_no_longer_hardcode_zero_hours():
     assert "_hours_to(ct)" in src
 
 
+def test_book_fetches_run_in_parallel_with_held_first():
+    from kalshi_btc_bot import config as C
+    assert C.BOOK_RECORD_WORKERS >= 2
+    src = _book_step_src()
+    assert "ThreadPoolExecutor(max_workers=workers)" in src
+    assert "sorted(quotes.items(), key=lambda kv: not kv[1][3])" in src   # held first
+
+
+def test_only_the_book_thread_uses_the_paced_loop():
+    """Every other thread keeps _loop's fixed wait; only book is paced."""
+    assert APP.count("target=_loop_paced") == 1
+    assert "target=_loop_paced, args=(book_step," in APP
+
+
 def test_selection_logic_picks_nearest_and_skips_expired():
     """Re-run the selection on synthetic markets to check ordering and filters."""
     import datetime as dt

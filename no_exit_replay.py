@@ -320,6 +320,8 @@ class ReplayPortfolio(Portfolio):
         self._ladder = ladder
         self.stale_samples: list[float] = []
         self.no_book_events = 0
+        self.fresh_from_book = 0     # _fresh_quote answered from the recorded book
+        self.fresh_from_feed = 0     # ... fell back to the bulk feed (no book)
         self.log: list[dict] = []
         # ticker -> the regime/signal context at ENTRY, for slicing exits by a
         # gate afterwards. Written by the driver when a position opens; survives
@@ -369,6 +371,29 @@ class ReplayPortfolio(Portfolio):
         return {"yes": book.get("yes") or [], "no": book.get("no") or []}
 
     def _fresh_quote(self, ticker: str, attempts: int = 3) -> tuple:
+        """Top of the RECORDED BOOK, not the universe (bulk-feed) quote.
+
+        Live, _fresh_quote() hits /markets/<ticker>, which tracks the book
+        closely (2026-09-03: agreed with the book 7/12, bulk feed 1/12). The
+        replay used to answer it from the universe row, i.e. the bulk feed —
+        measured 2026-11-17 to lag the resting book by ~20-30 s (best match 4
+        snapshots back). buy_no() sets its limit price and re-checks spread and
+        net edge off this quote, so the replay was gating entries on a quote
+        the live bot never sees. Falls back to the feed only when no book was
+        recorded for the ticker, and counts how often.
+        """
+        book, _stale = self._books.at(ticker, CLOCK.now)
+        if book is not None:
+            yes = book.get("yes") or []
+            no = book.get("no") or []
+            bid = max((float(p) for p, _ in yes), default=0.0) / 100.0
+            no_bid = max((float(p) for p, _ in no), default=0.0) / 100.0
+            ask = round(1.0 - no_bid, 4) if no_bid > 0 else 0.0
+            self.fresh_from_book += 1
+            if bid > 0 and ask > 0 and ask > bid:
+                return bid, ask
+            return 0.0, 0.0
+        self.fresh_from_feed += 1
         hit = self._ladder._quotes.get(ticker)
         if not hit:
             return 0.0, 0.0
@@ -791,6 +816,8 @@ def report(res: dict, capital: float, dump: str | None = None) -> None:
         print(f"  Book staleness:     median {s[len(s)//2]:.1f}s  "
               f"p90 {s[int(len(s)*0.9)]:.1f}s  n={len(s):,}")
     print(f"  Exits with no recorded book: {pf.no_book_events}")
+    print(f"  Fresh quotes from book:      {getattr(pf, 'fresh_from_book', 0)} "
+          f"(feed fallback {getattr(pf, 'fresh_from_feed', 0)})")
     print(f"  Near-expiry book fallback:   {res['client'].served} served, "
           f"{res['client'].unserved} unserved")
     st = res.get("settlements")

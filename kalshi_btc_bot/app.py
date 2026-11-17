@@ -3,6 +3,7 @@ import os
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -108,6 +109,19 @@ def main():
             except Exception as e:
                 print(f"  ⚠️  {name} loop error: {e}")
             stop_event.wait(interval)
+
+    def _loop_paced(fn, interval, name):
+        """Like _loop, but waits only the REMAINDER of `interval` after fn().
+        Used by the book recorder alone: its step does many network fetches,
+        and a fixed wait on top of them stretched each ticker's sampling
+        interval from 5s to ~18s. Every other thread keeps _loop's timing."""
+        while not stop_event.is_set():
+            t0 = time.time()
+            try:
+                fn()
+            except Exception as e:
+                print(f"  ⚠️  {name} loop error: {e}")
+            stop_event.wait(max(0.5, interval - (time.time() - t0)))
 
     def price_step():
         feed.fetch()
@@ -520,9 +534,27 @@ def main():
                 ct = ((getattr(ladder_e, "_quotes", None) or {}).get(tk) or (0, 0, "", ""))[2]
                 h = _hours_to(ct) if ct else None
                 quotes[tk] = (bid, ask, h if h is not None and h >= 0 else 0.0, True)
-        for tk, (bid, ask, hrs, held) in quotes.items():
-            book = portfolio._orderbook(tk)
-            recorder.record_book(tk, book, bid, ask, hrs, spot, held)
+        # PARALLEL FETCH. With BOOK_RECORD_NEAREST the cycle holds ~13 tickers;
+        # fetched one at a time that took ~13s, so every ticker — held
+        # positions included — was sampled only every ~18s (measured
+        # 2026-11-17), and replays price exits off the most recent recorded
+        # book. A few workers bring the cycle back near RECORD_BOOK_INTERVAL
+        # without adding requests. Held positions go first. The shared client
+        # session is already used concurrently by the price/scan/position
+        # threads, and record_book() only enqueues.
+        items = sorted(quotes.items(), key=lambda kv: not kv[1][3])
+
+        def _one(item):
+            tk, (bid, ask, hrs, held) = item
+            recorder.record_book(tk, portfolio._orderbook(tk), bid, ask, hrs, spot, held)
+
+        workers = max(1, int(getattr(_C, "BOOK_RECORD_WORKERS", 1) or 1))
+        if workers == 1 or len(items) <= 1:
+            for it in items:
+                _one(it)
+        else:
+            with ThreadPoolExecutor(max_workers=workers) as ex:
+                list(ex.map(_one, items))
 
     def summary_step():
         portfolio.summary()
@@ -538,7 +570,7 @@ def main():
                           daemon=True, name="scan"),
         threading.Thread(target=_loop, args=(summary_step, 180, "summary"),
                           daemon=True, name="summary"),
-        threading.Thread(target=_loop, args=(book_step, RECORD_BOOK_INTERVAL, "book"),
+        threading.Thread(target=_loop_paced, args=(book_step, RECORD_BOOK_INTERVAL, "book"),
                           daemon=True, name="book"),
     ]
     for th in threads:
