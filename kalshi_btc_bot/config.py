@@ -275,6 +275,7 @@ MIN_EDGE_COMPRESSION        = 0.010                            # lower entry bar
 TRADE_ONLY_COMPRESSION      = True                             # gate the YES entries (find_best and find_snipe)  → docs/CONFIG_RATIONALE.md#trade_only_compression
 BID_EXIT_THRESHOLD          = 0.75                             # exit any position when bid hits 75¢ (near full settlement)
 
+BOOK_RECORD_NEAREST         = 10                               # also record books for the 10 bands nearest spot, whole hour incl. last minutes  → docs/CONFIG_RATIONALE.md#book_record_nearest
 RECORD_BOOK_INTERVAL        = 5                                # docs/CONFIG_RATIONALE.md#record_book_interval
 SCAN_INTERVAL               = 2
 POSITION_CHECK              = 2

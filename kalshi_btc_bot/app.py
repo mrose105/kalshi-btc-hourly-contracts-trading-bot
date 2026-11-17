@@ -472,13 +472,54 @@ def main():
         quotes: dict[str, tuple] = {}
         for c in (ladder_e.get(spot) or []):
             quotes[c["ticker"]] = (c.get("bid", 0.0), c.get("ask", 0.0), c.get("hours", 0.0), False)
+        def _hours_to(ct):
+            try:
+                return (datetime.datetime.fromisoformat(ct.replace("Z", "+00:00"))
+                        - datetime.datetime.now(datetime.timezone.utc)
+                        ).total_seconds() / 3600
+            except Exception:
+                return None
+
+        # NEAR-SPOT BANDS FOR THE WHOLE HOUR. The visible ladder drops contracts
+        # once they are inside MIN_HOURS, and entry scanning stops at
+        # BOUNDARY_NO_HOURS_MIN, so the `books` stream had almost nothing in the
+        # final minutes — measured 2026-11-17: 404 snapshots / 54 hours in the
+        # last 2 min across 89 days, 100% held positions. That left the
+        # near-expiry pricing question (is the feed's last-minute quote real?)
+        # unanswerable. Sample the N bands nearest spot from the raw window the
+        # ladder already fetched, expiring hour included. Recording only —
+        # nothing here reaches the ladder, signals or exits. Unit-free (a band
+        # count, not a dollar range), so it carries across instruments.
+        n_near = int(getattr(_C, "BOOK_RECORD_NEAREST", 0) or 0)
+        if n_near > 0:
+            near = []
+            for m in (getattr(ladder_e, "_recorded_markets", None) or []):
+                lo, hi, tk = m.get("floor_strike"), m.get("cap_strike"), m.get("ticker")
+                h = _hours_to(m.get("close_time") or "")
+                if lo is None or hi is None or not tk or h is None or h < 0:
+                    continue
+                try:
+                    d = abs((float(lo) + float(hi)) / 2.0 - spot)
+                except (TypeError, ValueError):
+                    continue
+                near.append((d, tk, h, m))
+            for _, tk, h, m in sorted(near, key=lambda x: x[0])[:n_near]:
+                if tk not in quotes:
+                    quotes[tk] = (float(m.get("yes_bid_dollars") or 0),
+                                  float(m.get("yes_ask_dollars") or 0), h, False)
+
         for tk in list(portfolio.positions.keys()):
             if tk in quotes:
                 b, a, h, _ = quotes[tk]
                 quotes[tk] = (b, a, h, True)
             else:
                 bid, ask = portfolio._fresh_quote(tk)
-                quotes[tk] = (bid, ask, 0.0, True)
+                # Was a hard 0.0, which recorded held positions as already
+                # expired (0.6% of book rows, concentrated in the final
+                # minutes). Use the real close time when the ladder has it.
+                ct = ((getattr(ladder_e, "_quotes", None) or {}).get(tk) or (0, 0, "", ""))[2]
+                h = _hours_to(ct) if ct else None
+                quotes[tk] = (bid, ask, h if h is not None and h >= 0 else 0.0, True)
         for tk, (bid, ask, hrs, held) in quotes.items():
             book = portfolio._orderbook(tk)
             recorder.record_book(tk, book, bid, ask, hrs, spot, held)

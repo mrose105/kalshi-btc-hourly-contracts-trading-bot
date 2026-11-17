@@ -1634,6 +1634,30 @@ validation  -32.1% Sharpe -9.92  ->  +23.8% Sharpe 9.49
 with max drawdown cut ~4-5x (-66%/-32% -> -14%/-6.9%).
 Set False to restore the old all-regimes behaviour.
 
+## BOOK_RECORD_NEAREST
+
+Recording only (KALSHI_RECORD=1). The book-capture thread also fetches the
+resting order book for the N bands nearest spot, for the whole hour including
+the final minutes. 0 restores the old behaviour (visible ladder + held only).
+
+Why: the visible ladder drops contracts inside MIN_HOURS and entry scanning
+stops at BOUNDARY_NO_HOURS_MIN, so the `books` stream was almost empty exactly
+where near-expiry pricing is decided. Measured 2026-11-17 over 89 days: 404
+book snapshots / 54 hours in the last 2 minutes, every one a held position.
+The universe feed showed the band spot sits in underpriced by 4-9c near
+expiry, but on the snapshots where both exist the real resting ask was worse
+than the feed ask by 1.4c (10-30 min), 4.8c (5-10 min) and 6.4c (2-5 min),
+growing toward expiry — so the final-minutes number could not be trusted or
+rejected without real books there.
+
+Cost: up to N extra orderbook requests per RECORD_BOOK_INTERVAL (10 per 5s,
+~2/s), on the recorder thread, never on the trading path. A band count rather
+than a dollar range so it is instrument-neutral.
+
+The same change records a held position's real hours-to-close; it used to be a
+hard 0.0 whenever the position was outside the visible ladder (0.6% of rows,
+concentrated in the final minutes).
+
 ## RECORD_BOOK_INTERVAL
 
 Intervals

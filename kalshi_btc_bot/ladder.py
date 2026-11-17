@@ -226,6 +226,10 @@ class Ladder:
             if win_markets or expiring_markets:
                 recorder.record_universe(spot, self._window,
                                          win_markets + expiring_markets)
+            # Same raw rows, kept for the book-capture thread so it can sample
+            # the bands nearest spot for the WHOLE hour, last minutes included
+            # (see app.book_step / BOOK_RECORD_NEAREST). Recording only.
+            self._recorded_markets = win_markets + expiring_markets
 
             # Publish the raw window so PositionManager can price open positions
             # from this one bulk response instead of a single-ticker fetch each.
