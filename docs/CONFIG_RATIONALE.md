@@ -1817,6 +1817,45 @@ held wings, paired against what the ladder would have sold at (the `marks`
 stream still records the bid). Turn it off if held wings keep finishing YES
 less often than their mid-hold bid.
 
+## WING_MAX_VOL_H
+
+**None (off). Measured 2026-11-23: the filter LOSES money — do not turn it on.**
+When set, `wing.toward_spot()` declines the wing if the regime's `vol_h` is above
+the ceiling, or missing.
+
+Where the idea came from: an unconditioned DuckDB snapshot (every hour, the band
+spot sat in 20-25 min before close, 1,461 hours) showed the occupied band
+losing after ask + fee in high vol (>0.35%: −4.4c / −1.2c in the two halves)
+and winning in low vol. 37% of high-vol hours settled more than a band away.
+
+The test that decides it is on the population the bot actually buys
+(scratchpad `wing_vol_test.py`, output `.replay_out/wing_vol_test.txt`): every
+tick where the live `find_boundary_no()` fires, the band `toward_spot()` picks,
+first fire per wing ticker, held to Kalshi's official settlement, 08-12..11-22:
+
+    vol_h          n    ask    won    net/contract
+    <0.21%        42  0.347  0.381    +0.015
+    0.21-0.35%   402  0.331  0.383    +0.032
+    >0.35%       312  0.290  0.362    +0.052
+
+    skip if vol_h >  skipped   delta (1-lot $)   95% CI            half1   half2
+    0.25%              641     −33.08         [−52.7, −13.9]    −10.2   −22.9
+    0.30%              475     −20.71         [−39.3,  −3.2]     −9.0   −11.7
+    0.35%              311     −16.54         [−32.7,  −0.9]     −3.6   −13.0
+    0.40%              240      −6.37         [−20.1,  +7.5]     +0.9    −7.2
+    0.45%              182      −5.96         [−18.7,  +6.5]     +2.1    −8.0
+
+Re-priced at the recorded book ask (750 of the 756 wings had a book quote within
+15 s): the book is ~1c worse than the feed in both groups, and high vol stays
+the better group (+4.5c vs +2.2c per contract).
+
+Why the two disagree: the wing only exists when BOUNDARY_NO fires — a z-extreme
+in a ranging/reverting regime with an overpriced band nearby. In high vol the
+market prices the occupied band cheaper (0.29 vs 0.33) by more than its win rate
+falls (0.362 vs 0.383). The unconditioned hourly snapshot is a different
+population and does not transfer. Kept as a knob only so the question can be
+re-run; leave it None.
+
 ## DRIFT_REVERTING_COEF
 
 **0.0 as of 2026-09-01 — the term is OFF.** Was a hardcoded 0.15 in
@@ -2529,3 +2568,56 @@ t95 is also the CLOSEST any configuration has come: -0.16% against the baseline'
 days. Re-test at 80+ days before discarding.
 
 Default stays None. The knob and the `target_price` tier remain in place.
+
+## NO_EDGE_GONE_MIN_BID
+
+**Added 2026-11-30, REJECTED at 0.94. Default None.** `edge_gone` may not sell
+below this NO bid.
+
+Lead (live paper trips since 09-01, official settlement, kdb/queries/20): edge_gone
+exits sold at 0.907 on average while those NOs settled as winners 95.6% of the time
+(−$67.6 vs holding, t_days −1.98). All of it came from exits below 0.94 (83 trades,
+−$63).
+
+Paired replay 08-12..11-29, 88 days (.replay_out/eg_base vs eg_bid94, book-priced,
+official settlement): **+$8.72, 95% CI [−$52.87, +$74.76], p=0.81**; better on 35
+days, worse on 45; halves −$4.87 / +$15.82. Mechanism is the old MIN_GAIN failure:
+blocked positions fall through to `time_forced_no` (107 → 236 trades) and cross the
+buzzer book; maker share 45% → 24%, fees +$20. The live gap was real per trade but
+the policy that harvests it hands most of it back in fees and timing.
+
+## BOUNDARY_NO_SKIP_DIST
+
+**Added 2026-11-30, REJECTED at (100, 125). Default None.** Skip BOUNDARY_NO
+candidates whose near edge is this many $ from spot.
+
+Lead (live trips, kdb/queries/22): NO trades $100–125 from the band lost −$48.5
+over 54 (t_days −3.04), negative in both halves.
+
+Paired replay, same window (eg_base vs eg_skip100): **−$26.73, 95% CI [−$56.21,
++$2.60], p=0.073; sign test 22 better / 39 worse, p=0.040**; both halves negative
+(−$14.11 / −$10.39). The 109 trades the skip removes made +$21.49 on replay (NO won
+91%). The live −$48 was ~50 trades of noise; the full signal population says the
+$100–125 entries are among the profitable ones.
+
+## NO_STOP_SKIP_MINS
+
+**Added 2026-12-02, UNDER TEST. Default None.** Inside this many minutes of the close
+the NO stop (misprice_failed) neither arms nor fires; the catastrophe floor and
+time_forced_no (TIME_FORCED_NO_HOURS, ~1.8 min) still apply.
+
+Lead (live trips, kdb/queries/28_stop_vs_hold.sql): stops fired with <5 min left cost
+−$13.50 vs holding over 21 trades; the stop overall is neutral (+$7.95/42, t 0.24).
+
+Paired replay 08-13..11-29, 87 days (.replay_out/eg_base vs stopskip5, book-priced,
+official settlement): **+$11.13, 95% CI [+$1.75, +$23.54], p=0.0075; 14 days better,
+3 worse, sign test p=0.013.** BUT: 12 of 18 "blocked" stops were post-close relabels
+($0); the money is 5 trades (+$7.35; stop ~.53 → buzzer ~.75 on 4 of 5) plus +$3.78
+knock-on. Half 1 $0.00 / half 2 +$11.13 — every changed trade is 10-16 or later.
+Direction agrees with live; evidence is thin. Candidate for a paper trial at 5.
+Queries: kdb/queries/29_stop_skip.sql, 24_replay_compare.sql.
+
+**Paper trial started 2026-12-03: set to 5** (was None). Judge it on live trades with
+`kdb/queries/28_stop_vs_hold.sql`: NO positions that hit −40% inside the last 5 min now
+ride to the buzzer/settlement instead of stopping. Revert to None if those lose more
+than the stops they replaced would have.

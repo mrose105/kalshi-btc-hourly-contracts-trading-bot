@@ -470,8 +470,13 @@ class PositionManager:
                 # keeps the thesis-exit for cases where the edge genuinely
                 # collapsed while leaving ordinary convergence alone.
                 _eg_min = getattr(_C, "NO_EDGE_GONE_MIN_GAIN", 0.0)
+                # Optional price floor (None = off, under test 2026-11-30): live
+                # edge_gone exits below ~0.94 sold ~5-9c under the realised win
+                # rate. See CONFIG_RATIONALE#no_edge_gone_min_bid.
+                _eg_bid = getattr(_C, "NO_EDGE_GONE_MIN_BID", None)
                 if (overprice_r < _C.NO_EDGE_GONE_RATIO
-                        and no_pnl_pct > _eg_min and not fresh):
+                        and no_pnl_pct > _eg_min and not fresh
+                        and (_eg_bid is None or no_bid_px >= _eg_bid)):
                     ok, px = self._confirm_profit(ticker, pos, entry, no_bid_px)
                     if ok:
                         self.portfolio.sell(ticker, px, reason="edge_gone ✅")
@@ -515,7 +520,14 @@ class PositionManager:
                 #
                 # NO_STOP_CONFIRM_SECS = 0 restores the immediate stop.
                 _delay = getattr(_C, "NO_STOP_CONFIRM_SECS", 0.0)
-                if no_pnl_pct <= -_C.NO_STOP and not fresh:
+                # Optional late-stop blackout (None = off, under test 2026-12-02):
+                # live stops in the final 5 min cost -$13.5 vs holding over 21.
+                # Inside the window the stop neither arms nor fires; the
+                # catastrophe floor above and time_forced_no below still apply.
+                # See CONFIG_RATIONALE#no_stop_skip_mins.
+                _skip_m = getattr(_C, "NO_STOP_SKIP_MINS", None)
+                _late = _skip_m is not None and hours * 60 < _skip_m
+                if no_pnl_pct <= -_C.NO_STOP and not fresh and not _late:
                     if _delay <= 0:
                         self.portfolio.sell(ticker, no_bid_px,
                                             reason="misprice_failed ❌")
@@ -526,7 +538,7 @@ class PositionManager:
                         live_view.log_event(
                             f"⏳ stop armed {ticker[-18:]} at {no_pnl_pct:+.1%} "
                             f"— firing in {_delay:.0f}s")
-                if (_delay > 0 and ticker in self._stop_armed
+                if (_delay > 0 and ticker in self._stop_armed and not _late
                         and time.time() - self._stop_armed[ticker] >= _delay):
                     self._stop_armed.pop(ticker, None)
                     self.portfolio.sell(ticker, no_bid_px,

@@ -92,6 +92,18 @@ def toward_spot(ladder: list, no_contract: dict, spot: float,
         if spot is None:
             return None
 
+        # VOLATILITY CEILING (off when None, and it should stay off). Proposed
+        # because the unconditioned hourly snapshot showed high-vol occupied
+        # bands losing; on the wings this code actually buys (BOUNDARY_NO fire
+        # moments) high-vol wings were the BEST group and skipping them cost
+        # −$16.54/1-lot at 0.35%, CI excluding zero. Unknown vol counts as too
+        # high when on. See CONFIG_RATIONALE#wing_max_vol_h.
+        _max_vh = getattr(_C, "WING_MAX_VOL_H", None)
+        if _max_vh is not None:
+            _vh = (regime or {}).get("vol_h")
+            if _vh is None or float(_vh) > float(_max_vh):
+                return None
+
         # TRENDING: buy the LANDING ZONE, not the band spot is leaving.
         #
         # Fading is the reverting/ranging trade. In a trend the band spot sits

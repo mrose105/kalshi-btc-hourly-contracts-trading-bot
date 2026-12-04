@@ -387,6 +387,12 @@ class SignalEngine:
 
             if otm_d < BOUNDARY_NO_OTM_MIN or otm_d > BOUNDARY_NO_OTM_MAX:
                 continue
+            # Optional distance hole (None = off, under test 2026-11-30): live
+            # NO trades $100-125 from the band lost in both halves. otm_d is
+            # negative here, so -otm_d is $ from spot to the band's near edge.
+            _skip = getattr(_C, "BOUNDARY_NO_SKIP_DIST", None)
+            if _skip is not None and _skip[0] <= -otm_d < _skip[1]:
+                continue
 
             # Lag filter. Kalshi's quotes trail the underlying — measured peak
             # correlation at 20s, absorbing only 30-40% of a move. Entering

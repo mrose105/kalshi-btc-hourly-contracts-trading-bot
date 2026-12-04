@@ -465,10 +465,12 @@ class OfficialSettlements:
     def save(self) -> None:
         if not self._dirty:
             return
-        tmp = self.path + ".tmp"
+        import os
+        # per-process temp name: parallel replays shared ".tmp" and the loser
+        # of the os.replace race crashed after a full 2-hour run (2026-11-30)
+        tmp = f"{self.path}.{os.getpid()}.tmp"
         with open(tmp, "w") as fh:
             json.dump(self.cache, fh)
-        import os
         os.replace(tmp, self.path)
 
 
@@ -997,6 +999,12 @@ def main() -> None:
                     help="rest profit exits no lower than entry*(1+x) instead "
                          "of one tick inside the bid (moves the exit PRICE, "
                          "where --edge-gone-min-gain moves the TRIGGER)")
+    ap.add_argument("--edge-gone-min-bid", type=float, default=None,
+                    help="edge_gone may not sell below this NO bid")
+    ap.add_argument("--skip-dist", default=None,
+                    help="'lo,hi' $: skip BOUNDARY_NO bands this far from spot")
+    ap.add_argument("--stop-skip-mins", type=float, default=None,
+                    help="no NO stop inside this many minutes of close")
     ap.add_argument("--time-forced-hours", type=float, default=None,
                     help="override TIME_FORCED_NO_HOURS; <=0 holds to settlement")
     ap.add_argument("--spot-settle", action="store_true",
@@ -1021,6 +1029,16 @@ def main() -> None:
         C.MAKER_EXIT_FLOOR_GAIN = args.maker_floor_gain
     if args.target_price is not None:
         C.NO_TARGET_PRICE = args.target_price
+    if args.edge_gone_min_bid is not None:
+        C.NO_EDGE_GONE_MIN_BID = args.edge_gone_min_bid
+    if args.skip_dist is not None:
+        lo, hi = (float(x) for x in args.skip_dist.split(","))
+        C.BOUNDARY_NO_SKIP_DIST = (lo, hi)
+    if args.stop_skip_mins is not None:
+        C.NO_STOP_SKIP_MINS = args.stop_skip_mins
+    print(f"  NO_EDGE_GONE_MIN_BID={getattr(C, 'NO_EDGE_GONE_MIN_BID', None)}  "
+          f"BOUNDARY_NO_SKIP_DIST={getattr(C, 'BOUNDARY_NO_SKIP_DIST', None)}  "
+          f"NO_STOP_SKIP_MINS={getattr(C, 'NO_STOP_SKIP_MINS', None)}")
 
     print(f"\n  🔁 EXIT-LADDER REPLAY  {args.start} -> {args.end}  "
           f"${args.capital:.0f}")

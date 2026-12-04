@@ -128,10 +128,12 @@ NO_PROFIT_CAPTURE           = 0.80                             # 80% GAIN → mi
 NO_TARGET_PRICE             = None                             # sell when the NO BID reaches this absolute price; None = off  → docs/CONFIG_RATIONALE.md#no_target_price
 NO_TIME_PROFIT              = 0.40                             # 40% gain + near expiry → misprice_time
 NO_STOP                     = 0.40                             # REVERTED to 0.40 — the tightening rested on biased settlement  → docs/CONFIG_RATIONALE.md#no_stop
-NO_STOP_CONFIRM_SECS        = 90                               # arm the stop, fire 90s later — sell the trade, not the spike  → docs/CONFIG_RATIONALE.md#no_stop_confirm_secs
+NO_STOP_SKIP_MINS           = 5                                # no NO stop inside this many min of close; PAPER TRIAL from 2026-12-03 (was None)  → docs/CONFIG_RATIONALE.md#no_stop_skip_mins
+NO_STOP_CONFIRM_SECS        = 90                              # arm the stop, fire 90s later — sell the trade, not the spike  → docs/CONFIG_RATIONALE.md#no_stop_confirm_secs
 TIME_FORCED_NO_HOURS        = 0.03                             # dump a NO position this close to expiry; <=0 holds to settlement instead  → docs/CONFIG_RATIONALE.md#time_forced_no_hours
 NO_EDGE_GONE_RATIO          = 1.05                             # overpricing ratio drops here → edge_gone
 NO_EDGE_GONE_MIN_GAIN       = 0.0                              # REVERTED — gating it cost $52  → docs/CONFIG_RATIONALE.md#no_edge_gone_min_gain
+NO_EDGE_GONE_MIN_BID        = None                             # edge_gone may not sell below this NO bid; REJECTED 0.94 (+$8.7, p=0.81), keep None  → docs/CONFIG_RATIONALE.md#no_edge_gone_min_bid
 
 # ---------------------------------------------------------------------------
 # Minimum hold — don't round-trip on quote noise
@@ -192,6 +194,7 @@ ENABLE_BOUNDARY_NO          = True                             # docs/CONFIG_RAT
 BOUNDARY_NO_ZSCORE_MIN      = 1.00                             # 0.80 paper trial ended 2026-11-11; 0.80 and 1.40 both lose  → docs/CONFIG_RATIONALE.md#boundary_no_zscore_min-re-tested-2026-09-27
 BOUNDARY_NO_OTM_MIN         = _INST.boundary_no_otm_min        # unchanged — widening it bought 0 extra expiries/day
 BOUNDARY_NO_OTM_MAX         = _INST.boundary_no_otm_max        # small buffer — not right at the current boundary
+BOUNDARY_NO_SKIP_DIST       = None                             # (lo, hi) $: skip NO bands this far from spot; REJECTED (100,125) −$26.7, keep None  → docs/CONFIG_RATIONALE.md#boundary_no_skip_dist
 BOUNDARY_NO_OVERPRICING_MIN = 1.25                             # raising this selected for model error  → docs/CONFIG_RATIONALE.md#boundary_no_overpricing_min
 BOUNDARY_NO_MAX_ATTEMPTS    = 3                                # try the runner-up when a stale top candidate fails its fresh quote  → docs/CONFIG_RATIONALE.md#boundary_no_max_attempts
 BOUNDARY_NO_VALIDATE_BOOK   = True                             # re-price candidates against resting orders; the bulk feed lags  → docs/CONFIG_RATIONALE.md#boundary_no_validate_book
@@ -206,6 +209,7 @@ WING_ENABLED                = True                             # PAPER OBSERVATI
 WING_SIZE_RATIO             = 1.0                              # wing contracts as a multiple of the NO leg
 WING_MIN_EDGE               = None                             # wing-only edge floor; None = use MIN_EDGE  → docs/CONFIG_RATIONALE.md#wing_min_edge
 WING_HOLD_TO_SETTLE         = True                             # PAPER TRIAL from 2026-11-12: wings skip every exit and settle  → docs/CONFIG_RATIONALE.md#wing_hold_to_settle
+WING_MAX_VOL_H              = None                             # skip wing above this hourly vol; MEASURED HARMFUL, keep None  → docs/CONFIG_RATIONALE.md#wing_max_vol_h
 
 # ---------------------------------------------------------------------------
 # Shadow recorder — price the looser gate set, do not trade it
