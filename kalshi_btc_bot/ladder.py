@@ -114,6 +114,52 @@ class Ladder:
         except Exception:
             return ""
 
+    def implied_price(self) -> float | None:
+        """Kalshi-implied settlement price for the soonest-closing hour, DISPLAY ONLY.
+
+        The probability-weighted centre of that hour's range bands, using each
+        band's YES BID as its weight and normalising. Not the mid: far bands sit
+        at a 1c minimum ask with no bid, and dozens of them each contributing
+        ~0.5c from far away dragged a mid-weighted mean $600-2,400 off spot
+        (measured on 2026-11-20 recordings). Bid-weighted landed within ~$10-80
+        of Coinbase on the same snapshots. Kalshi lists overlapping families of
+        100-, 250- and 500-wide bands; mixing them would count the same
+        probability twice, so only the width family with the most quoted bands
+        is used.
+
+        Kalshi settles on the CF Benchmarks BRTI (60 s average before close),
+        which has no free live feed; this is what Kalshi's own traders are
+        pricing. Returns None when no bands are quoted — e.g. the last ~5 min
+        of an hour, once Kalshi stops listing the expiring window.
+        """
+        now = datetime.datetime.now(datetime.timezone.utc)
+        events: dict = {}
+        for m in (getattr(self, "_recorded_markets", None) or []):
+            lo, hi = m.get("floor_strike"), m.get("cap_strike")
+            ct, ev = m.get("close_time") or "", m.get("event_ticker") or ""
+            if lo is None or hi is None or not ct or not ev:
+                continue
+            try:
+                close = datetime.datetime.fromisoformat(ct.replace("Z", "+00:00"))
+                lo, hi = float(lo), float(hi)
+                bid = float(m.get("yes_bid_dollars") or 0)
+                ask = float(m.get("yes_ask_dollars") or 0)
+            except (TypeError, ValueError):
+                continue
+            if close <= now or bid <= 0:
+                continue
+            p = bid
+            width = round(hi - lo)
+            events.setdefault((close, ev), {}).setdefault(width, []).append(((lo + hi) / 2, p))
+        if not events:
+            return None
+        families = events[min(events)]                 # the soonest-closing hour
+        bands = max(families.values(), key=len)        # one width family only
+        total = sum(p for _, p in bands)
+        if len(bands) < 3 or total < 0.3:              # too little quoted mass to trust
+            return None
+        return sum(c * p for c, p in bands) / total
+
     def get(self, spot: float, force: bool = False) -> list:
         now = time.time()
         if not force and now - self._cache_t < _C.LADDER_CACHE_SECONDS:

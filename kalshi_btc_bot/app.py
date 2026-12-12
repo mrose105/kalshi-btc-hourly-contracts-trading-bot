@@ -159,7 +159,16 @@ def main():
             _m = f"⏳✗ EXPIRED {_tk[-18:]} — dip never came"
             live_view.log_event(_m) if live_view.ENABLED else print(f"     {_m}")
 
-        header = (f"[{t}] {INSTRUMENT.name}={INSTRUMENT.fmt_strike(spot)} | "
+        # DISPLAY ONLY: show the Kalshi-implied settlement price, not the
+        # Coinbase spot the model trades on. Falls back to spot, labelled, when
+        # no bands are quoted. `spot` itself is unchanged below.
+        try:
+            _kx = ladder_e.implied_price()
+        except Exception:
+            _kx = None
+        _shown = (f"{INSTRUMENT.fmt_strike(_kx)} Kalshi" if _kx
+                  else f"{INSTRUMENT.fmt_strike(spot)} cb")
+        header = (f"[{t}] {INSTRUMENT.name}={_shown} | "
                   f"{regime['regime']} {regime['direction']} "
                   f"conf={regime['conf']:.0%} | "
                   f"mom={regime['mom']:+.3%} accel={regime['accel']:+.3%} "
