@@ -1,0 +1,8 @@
+pandas>=2.2
+pyarrow>=15
+requests>=2.31
+numpy>=1.26
+duckdb>=1.1
+openpyxl>=3.1
+pytz>=2024.1
+scikit-learn>=1.5

@@ -101,3 +101,6 @@ montecarlo.png
 thesis_rows.npz
 books_rows.npz
 .replay_out/
+
+# EIA grid research data (re-downloadable)
+grid_research/data/
